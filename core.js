@@ -154,12 +154,50 @@
 
   // Refresh cover, episode counts and airing info for the given shows (public data, no login needed).
   async function refreshMedia(ids) {
-    ids = [...new Set(ids.map(Number))].filter(Boolean);
+    ids = [...new Set(ids.map(Number))].filter(id => id > 0);
     for (let i = 0; i < ids.length; i += 50) {
       const d = await gql(`query ($ids: [Int]) { Page(perPage: 50) { media(id_in: $ids, type: ANIME) { ${MEDIA} } } }`, { ids: ids.slice(i, i + 50) });
       d.Page.media.forEach(m => { const e = data.entries[m.id]; if (e) Object.assign(e, mediaInfo(m)); });
     }
     save();
+  }
+
+  /* ---------- custom entries (shows AniList doesn't have) ----------
+   * Saved in this browser only, with a negative id so they never collide with AniList ids:
+   * -<MyAnimeList id> when the show is on MAL, otherwise a random negative number. */
+
+  const isCustom = e => !!(e && (e.custom || e.id < 0));
+  function customId(malId) { return malId ? -Number(malId) : -(1000000000 + Math.floor(Math.random() * 999999999)); }
+
+  // Add a custom entry. info: { title, episodes, duration, format, seasonYear, malId, url }
+  async function addCustom(info, changes) {
+    const id = customId(info.malId);
+    return set(id, Object.assign({ status: "PLANNING" }, changes || {}), Object.assign({
+      custom: true, title: info.title || "Untitled", episodes: info.episodes || null, duration: info.duration || null,
+      format: info.format || null, seasonYear: info.seasonYear || null, season: info.season || null, malId: info.malId || null,
+      url: info.url || (info.malId ? `https://myanimelist.net/anime/${info.malId}` : null), genres: [], aired: info.aired ?? null,
+    }, info.extra || {}));
+  }
+
+  // Custom entries that AniList has since added (matched by MAL id) become normal AniList entries,
+  // keeping status, progress, score and rewatches. Returns how many were converted.
+  async function linkCustom() {
+    const list = entries().filter(e => isCustom(e) && e.malId);
+    let linked = 0;
+    for (let i = 0; i < list.length; i += 50) {
+      const chunk = list.slice(i, i + 50);
+      const d = await gql(`query ($ids: [Int]) { Page(perPage: 50) { media(idMal_in: $ids, type: ANIME) { ${MEDIA} } } }`, { ids: chunk.map(c => c.malId) });
+      for (const m of d.Page.media) {
+        const c = chunk.find(x => Number(x.malId) === m.idMal);
+        if (!c || data.entries[m.id]) { if (c) { delete data.entries[c.id]; linked++; } continue; }
+        data.entries[m.id] = Object.assign({ id: m.id }, mediaInfo(m), {
+          status: c.status, progress: c.progress, score: c.score, repeat: c.repeat, updatedAt: Date.now(), synced: false });
+        delete data.entries[c.id];
+        linked++;
+      }
+    }
+    if (linked) { save(); if (auth()) await sync().catch(err => notifyError(err)); }
+    return linked;
   }
 
   /* ---------- list changes ---------- */
@@ -173,6 +211,7 @@
     const now = Date.now();
     const old = data.entries[id];
     const e = Object.assign({ id, status: "PLANNING", progress: 0, score: 0, repeat: 0 }, old || {}, media || {}, changes, { updatedAt: now, synced: false });
+    if (id < 0) { e.custom = true; e.synced = true; }  // custom entries live in this browser only
     e.progress = Math.max(0, e.progress || 0);
     // Status follows progress unless the change sets a status itself:
     // marking an episode starts a Watchlist show, and the last episode finishes it.
@@ -185,7 +224,7 @@
     data.entries[id] = e;
     delete data.deleted[id];
     save();
-    if (auth()) await pushEntry(e).catch(err => { notifyError(err); });
+    if (auth() && !isCustom(e)) await pushEntry(e).catch(err => { notifyError(err); });
     return e;
   }
 
@@ -194,6 +233,7 @@
     const e = data.entries[id];
     if (!e) return;
     delete data.entries[id];
+    if (isCustom(e)) { save(); return; }
     data.deleted[id] = { at: Date.now(), listId: e.listId || null };
     save();
     if (auth()) await pushDelete(id).catch(err => notifyError(err));
@@ -251,7 +291,7 @@
       }
       // Shows only in this browser: upload the ones added or changed here; drop ones removed on AniList.
       for (const [mid, e] of Object.entries(data.entries)) {
-        if (remote[mid]) continue;
+        if (remote[mid] || isCustom(e)) continue;
         if (!e.synced) toPush.push(e);
         else delete data.entries[mid];  // was synced before, so it was removed on AniList
       }
@@ -276,7 +316,7 @@
     const j = JSON.parse(text);
     if (!j || !Array.isArray(j.entries)) throw new Error("That file isn't an Anime Tracker backup.");
     let n = 0;
-    j.entries.forEach(e => { if (e && e.id) { data.entries[e.id] = Object.assign({}, e, { synced: false, updatedAt: Date.now() }); n++; } });
+    j.entries.forEach(e => { if (e && e.id) { data.entries[e.id] = Object.assign({}, e, { synced: e.id < 0, updatedAt: Date.now() }); n++; } });
     save();
     return n;
   }
@@ -291,7 +331,9 @@
       const t = s => (r.querySelector(s) || {}).textContent || "";
       return { mal: Number(t("series_animedb_id")), status: map[t("my_status")] || "PLANNING",
                progress: Number(t("my_watched_episodes")) || 0, score: Number(t("my_score")) || 0,
-               repeat: Number(t("my_times_watched")) || 0, title: t("series_title") };
+               repeat: Number(t("my_times_watched")) || 0, title: t("series_title"),
+               episodes: Number(t("series_episodes")) || null,
+               type: ({ TV: "TV", Movie: "MOVIE", OVA: "OVA", ONA: "ONA", Special: "SPECIAL", "TV Special": "SPECIAL", Music: "MUSIC" })[t("series_type")] || null };
     }).filter(i => i.mal);
     let done = 0, matched = 0;
     const unmatched = [], seen = {}, merged = [];
@@ -301,7 +343,17 @@
       const byMal = {}; d.Page.media.forEach(m => { byMal[m.idMal] = m; });
       chunk.forEach(c => {
         const m = byMal[c.mal];
-        if (!m) { unmatched.push({ title: c.title, mal: c.mal, status: c.status }); return; }
+        if (!m) {
+          unmatched.push({ title: c.title, mal: c.mal, status: c.status });
+          // Not on AniList: keep it as a custom entry so nothing from MAL is left out.
+          const id = customId(c.mal);
+          data.entries[id] = Object.assign({}, data.entries[id] || {}, {
+            id, custom: true, title: c.title, malId: c.mal, url: `https://myanimelist.net/anime/${c.mal}`,
+            episodes: c.episodes || null, format: c.type || null, genres: [],
+            status: c.status, progress: c.progress, score: c.score, repeat: c.repeat, updatedAt: Date.now(), synced: true });
+          return;
+        }
+        delete data.entries[customId(c.mal)];  // replaces a custom entry from an earlier import
         if (seen[m.id]) merged.push({ title: c.title, into: seen[m.id] });
         seen[m.id] = (m.title && (m.title.english || m.title.romaji)) || c.title;
         {
@@ -325,7 +377,7 @@
   function behind(e) { return e && e.aired != null ? Math.max(0, e.aired - (e.progress || 0)) : 0; }
 
   window.Tracker = {
-    STATUSES, LABELS, configured, loginUrl, finishLogin, logout, auth,
+    STATUSES, LABELS, isCustom, addCustom, linkCustom, configured, loginUrl, finishLogin, logout, auth,
     entry, entries, set, remove, sync, pending, search, refreshMedia, behind,
     exportJson, importJson, importMalXml,
     onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); },
