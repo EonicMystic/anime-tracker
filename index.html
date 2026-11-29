@@ -128,7 +128,8 @@ footer{font-size:12.5px;color:var(--muted)}
   <footer>Anime data from <a href="https://anilist.co" target="_blank" rel="noopener">AniList</a>. Vibe coded with Claude. Without logging in, your list is saved in this browser only.</footer>
 </div>
 
-<script src="core.js"></script>
+<!-- Change the version below whenever core.js changes, so browsers fetch the new copy. -->
+<script src="core.js?v=2026-11-29b"></script>
 <script>
 const T = window.Tracker;
 const $ = id => document.getElementById(id);
@@ -144,7 +145,7 @@ let confirmId = null;
 
 function say(html, err) { const m = $("msg"); m.innerHTML = html; m.className = "msg" + (err ? " err" : ""); m.hidden = !html; }
 T.onError(e => say(esc(e.message || e), true));
-T.onStatus(m => { if (m) say(esc(m)); });
+if (T.onStatus) T.onStatus(m => { if (m) say(esc(m)); });
 
 /* ---------- account bar ---------- */
 function renderAccount() {
