@@ -311,12 +311,24 @@
     return JSON.stringify({ app: "anime-tracker", version: 1, exported: new Date().toISOString(), entries: entries() }, null, 1);
   }
 
+  // Whether imported values differ from what's already saved (status, progress, score, rewatches).
+  function differs(old, v) {
+    return !old || old.status !== v.status || (old.progress || 0) !== (v.progress || 0)
+      || Math.round((old.score || 0) * 10) !== Math.round((v.score || 0) * 10) || (old.repeat || 0) !== (v.repeat || 0);
+  }
+
   // Our own backup file. Returns the number of shows imported.
   function importJson(text) {
     const j = JSON.parse(text);
     if (!j || !Array.isArray(j.entries)) throw new Error("That file isn't an Anime Tracker backup.");
     let n = 0;
-    j.entries.forEach(e => { if (e && e.id) { data.entries[e.id] = Object.assign({}, e, { synced: e.id < 0, updatedAt: Date.now() }); n++; } });
+    j.entries.forEach(e => {
+      if (!e || !e.id) return;
+      n++;
+      const old = data.entries[e.id];
+      if (!differs(old, e)) return;  // already the same here: nothing to upload
+      data.entries[e.id] = Object.assign({}, old || {}, e, { synced: e.id < 0, updatedAt: Date.now() });
+    });
     save();
     return n;
   }
@@ -337,6 +349,7 @@
     }).filter(i => i.mal);
     let done = 0, matched = 0;
     const unmatched = [], seen = {}, merged = [];
+    let changed = 0;
     for (let i = 0; i < items.length; i += 50) {
       const chunk = items.slice(i, i + 50);
       const d = await gql(`query ($ids: [Int]) { Page(perPage: 50) { media(idMal_in: $ids, type: ANIME) { ${MEDIA} } } }`, { ids: chunk.map(c => c.mal) });
@@ -357,7 +370,11 @@
         if (seen[m.id]) merged.push({ title: c.title, into: seen[m.id] });
         seen[m.id] = (m.title && (m.title.english || m.title.romaji)) || c.title;
         {
-          data.entries[m.id] = Object.assign({ id: m.id }, mediaInfo(m), { status: c.status, progress: c.progress, score: c.score, repeat: c.repeat, updatedAt: Date.now(), synced: false });
+          const old = data.entries[m.id];
+          if (differs(old, c)) {
+            data.entries[m.id] = Object.assign({}, old || {}, { id: m.id }, mediaInfo(m), { status: c.status, progress: c.progress, score: c.score, repeat: c.repeat, updatedAt: Date.now(), synced: false });
+            changed++;
+          } else Object.assign(old, mediaInfo(m));  // same values: just refresh show info, nothing to upload
           matched++;
         }
       });
@@ -365,7 +382,7 @@
       if (onProgress) onProgress(done, items.length);
     }
     save();
-    return { total: items.length, matched, added: Object.keys(seen).length, unmatched, merged };
+    return { total: items.length, matched, added: Object.keys(seen).length, unmatched, merged, changed };
   }
 
   /* ---------- helpers ---------- */
