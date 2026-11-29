@@ -1,0 +1,369 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Anime Tracker</title>
+<meta name="description" content="Track the anime you're watching, plan to watch, completed, paused and dropped. Works in your browser and syncs with AniList.">
+<meta property="og:title" content="Anime Tracker">
+<meta property="og:description" content="Watching, watchlist, completed, paused and dropped, with episode progress and AniList sync.">
+<meta property="og:url" content="https://eonicmystic.github.io/anime-tracker/">
+<meta property="og:image" content="https://eonicmystic.github.io/anime-tracker/tracker-preview.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://eonicmystic.github.io/anime-tracker/tracker-preview.png">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500&display=swap">
+<style>
+/* Layout: same family as the schedule site — header, account bar, add-anime search, list tabs, then rows with a progress control */
+:root{
+  --bg:#f3f5f9; --surface:#ffffff; --ink:#141a2b; --muted:#5b6478; --line:#dde2ec;
+  --accent:#2f5bea; --accent-soft:#e6ecfd; --snow:#eaf0fb; --good:#1f8a4c; --good-soft:#e3f4ea; --warn:#b4560f; --tba:#8a93a6;
+  --display:"Bricolage Grotesque",ui-sans-serif,system-ui,sans-serif;
+  --body:"Inter",ui-sans-serif,system-ui,sans-serif;
+  --mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#0e121c; --surface:#161c2a; --ink:#e8ecf5; --muted:#99a2b8; --line:#273047;
+  --accent:#7d9bff; --accent-soft:#1f2a4a; --snow:#141b2c; --good:#5fd08f; --good-soft:#163323; --warn:#f0a35e; --tba:#7f88a0; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0e121c; --surface:#161c2a; --ink:#e8ecf5; --muted:#99a2b8; --line:#273047;
+  --accent:#7d9bff; --accent-soft:#1f2a4a; --snow:#141b2c; --good:#5fd08f; --good-soft:#163323; --warn:#f0a35e; --tba:#7f88a0; color-scheme:dark}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font-family:var(--body);font-size:15px;line-height:1.45}
+.wrap{max-width:860px;margin:0 auto;padding-block:28px 48px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:grid;gap:18px}
+h1{font-family:var(--display);font-weight:800;font-size:clamp(28px,6vw,44px);line-height:1.05;margin:0;letter-spacing:-.01em}
+.eyebrow{font-family:var(--mono);font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--accent);margin-bottom:6px}
+.sub{margin:8px 0 0;color:var(--muted);max-width:62ch}
+a{color:var(--accent)}
+button,select,input{font:inherit;color:inherit}
+.btn{border:1px solid var(--line);background:var(--surface);color:var(--ink);font-weight:600;font-size:13.5px;padding:7px 12px;border-radius:999px;cursor:pointer;white-space:nowrap;text-decoration:none;display:inline-block}
+.btn:hover{border-color:var(--accent)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+:root[data-theme="dark"] .btn.primary{color:#0e121c}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .btn.primary{color:#0e121c}}
+button:focus-visible,select:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.account{display:flex;flex-wrap:wrap;align-items:center;gap:10px;justify-content:space-between;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:10px 14px;font-size:13.5px;color:var(--muted)}
+.account b{color:var(--ink)}
+.account img{width:28px;height:28px;border-radius:50%;vertical-align:middle;margin-right:8px}
+.account .acts{display:flex;gap:8px;flex-wrap:wrap}
+.msg{background:var(--snow);border:1px solid var(--line);border-radius:10px;padding:10px 14px;font-size:13.5px;color:var(--muted)}
+.msg b{color:var(--ink)}
+.msg.err{border-color:var(--warn);color:var(--warn)}
+.searchbox{position:relative}
+.searchbox input{width:100%;border:1px solid var(--line);background:var(--surface);border-radius:12px;padding:12px 14px;font-size:15px}
+.results{margin-top:8px}
+.tabs{display:flex;gap:4px;overflow-x:auto;border-bottom:1px solid var(--line);scrollbar-width:none}
+.tabs::-webkit-scrollbar{display:none}
+.tabs a{flex:none;padding:9px 12px;border-bottom:2px solid transparent;color:var(--muted);text-decoration:none;font-weight:600;font-size:14px;white-space:nowrap}
+.tabs a[aria-current="page"]{color:var(--accent);border-color:var(--accent)}
+.tabs .n{font-family:var(--mono);font-size:11px;margin-left:4px;opacity:.8}
+.toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.toolbar select,.toolbar input{border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:6px 10px;font-size:13px;min-width:0}
+.toolbar input{flex:1 1 160px}
+.list{background:var(--surface);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.row{display:grid;grid-template-columns:48px minmax(0,1fr);gap:12px;padding:12px 14px;border-top:1px solid var(--line)}
+.row:first-child{border-top:0}
+.row img,.ph{width:48px;height:68px;border-radius:6px;object-fit:cover;background:var(--snow);display:block}
+.t{font-weight:600}
+.t a{color:inherit;text-decoration:none}
+.t a:hover{text-decoration:underline}
+.meta{display:flex;flex-wrap:wrap;gap:4px 10px;margin-top:2px;font-size:12.5px;color:var(--muted)}
+.new{font-family:var(--mono);font-size:11px;text-transform:uppercase;letter-spacing:.05em;background:var(--good-soft);color:var(--good);padding:1px 6px;border-radius:4px}
+.ctrls{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}
+.prog{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:999px;overflow:hidden}
+.prog button{border:0;background:none;padding:5px 11px;cursor:pointer;font-weight:700;color:var(--accent)}
+.prog button:disabled{color:var(--tba);cursor:default}
+.prog span{font-family:var(--mono);font-size:13px;font-variant-numeric:tabular-nums;padding:0 4px;min-width:62px;text-align:center}
+.ctrls select{border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:5px 8px;font-size:12.5px}
+.ctrls label{font-size:12px;color:var(--muted);display:inline-flex;align-items:center;gap:4px}
+.ctrls input[type=number]{width:52px;border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:4px 8px;font-size:12.5px}
+.rm{border:0;background:none;color:var(--muted);font-size:12.5px;cursor:pointer;text-decoration:underline}
+.rm.confirm{color:var(--warn);font-weight:600}
+.empty{padding:18px 16px;color:var(--muted)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.stat{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.stat .v{font-family:var(--display);font-weight:800;font-size:26px;font-variant-numeric:tabular-nums}
+.stat .l{font-size:12.5px;color:var(--muted)}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.panel h2{margin:0 0 10px;font-family:var(--display);font-size:18px}
+.bars{display:grid;gap:6px}
+.bar{display:grid;grid-template-columns:90px minmax(0,1fr) 40px;gap:8px;align-items:center;font-size:13px}
+.bar .track{height:10px;background:var(--snow);border-radius:5px;overflow:hidden}
+.bar .fill{height:100%;background:var(--accent);border-radius:5px}
+.bar .c{font-family:var(--mono);font-size:12px;color:var(--muted);text-align:right}
+.bar .k{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.scores{display:grid;grid-template-columns:repeat(10,1fr);gap:4px;align-items:end;height:110px}
+.scores div{background:var(--accent);border-radius:4px 4px 0 0;min-height:2px}
+.scorelab{display:grid;grid-template-columns:repeat(10,1fr);gap:4px;font-family:var(--mono);font-size:11px;color:var(--muted);text-align:center;margin-top:4px}
+.backup{display:grid;gap:12px}
+.backup p{margin:0 0 8px;color:var(--muted);font-size:13.5px}
+footer{font-size:12.5px;color:var(--muted)}
+@media (max-width:480px){.bar{grid-template-columns:70px minmax(0,1fr) 34px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="eyebrow">Anime tracker</div>
+    <h1>Anime Tracker</h1>
+    <p class="sub">Log what you're watching, want to watch, finished, paused or dropped. Shows you track also get progress buttons on the <a href="../anime-schedule/">anime schedule</a>.</p>
+  </header>
+
+  <div class="account" id="account"></div>
+  <div class="msg" id="msg" hidden></div>
+
+  <div class="searchbox">
+    <label for="q" class="eyebrow" style="display:block">Add anime</label>
+    <input id="q" type="search" placeholder="Search for an anime to add…" autocomplete="off">
+    <div class="results" id="results"></div>
+  </div>
+
+  <nav class="tabs" id="tabs" aria-label="Lists"></nav>
+  <div class="toolbar" id="toolbar"></div>
+  <main id="out"></main>
+
+  <footer>Anime data from <a href="https://anilist.co" target="_blank" rel="noopener">AniList</a>. Vibe coded with Claude. Without logging in, your list is saved in this browser only.</footer>
+</div>
+
+<script src="core.js"></script>
+<script>
+const T = window.Tracker;
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const VIEWS = [["watching", "CURRENT", "Watching"], ["watchlist", "PLANNING", "Watchlist"], ["completed", "COMPLETED", "Completed"],
+               ["paused", "PAUSED", "Paused"], ["dropped", "DROPPED", "Dropped"], ["stats", null, "Stats"], ["backup", null, "Import & export"]];
+const FORMAT = { TV: "TV", TV_SHORT: "TV short", MOVIE: "Movie", SPECIAL: "Special", OVA: "OVA", ONA: "ONA", MUSIC: "Music" };
+const cap = s => s ? s[0] + s.slice(1).toLowerCase() : "";
+const prefs = { get(k, d) { try { const v = localStorage.getItem("tracker:pref:" + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+                set(k, v) { try { localStorage.setItem("tracker:pref:" + k, JSON.stringify(v)); } catch (e) {} } };
+let filt = prefs.get("filters", { sort: "updated", format: "", year: "", genre: "", text: "" });
+let confirmId = null;
+
+function say(html, err) { const m = $("msg"); m.innerHTML = html; m.className = "msg" + (err ? " err" : ""); m.hidden = !html; }
+T.onError(e => say(esc(e.message || e), true));
+
+/* ---------- account bar ---------- */
+function renderAccount() {
+  const a = T.auth(), p = T.pending();
+  let h;
+  if (a) {
+    h = `<div>${a.avatar ? `<img src="${esc(a.avatar)}" alt="">` : ""}Synced with AniList as <b>${esc(a.name || "you")}</b>${p ? ` · <b>${p}</b> change${p === 1 ? "" : "s"} waiting to sync` : ""}</div>
+         <div class="acts"><button class="btn" id="syncBtn">Sync now</button><button class="btn" id="outBtn">Log out</button></div>`;
+  } else if (T.configured()) {
+    h = `<div>Your list is saved in <b>this browser only</b>. Log in to sync it with your AniList account and other devices.</div>
+         <div class="acts"><a class="btn primary" href="${esc(T.loginUrl())}">Log in with AniList</a></div>`;
+  } else {
+    h = `<div>Your list is saved in <b>this browser only</b>. AniList login isn't set up on this site yet.</div>`;
+  }
+  $("account").innerHTML = h;
+  if ($("syncBtn")) $("syncBtn").onclick = doSync;
+  if ($("outBtn")) $("outBtn").onclick = () => { T.logout(); say("Logged out. Your list stays saved in this browser."); };
+}
+async function doSync() {
+  if (!T.auth()) return;
+  say("Syncing with AniList…");
+  try { const r = await T.sync(); say(`Synced with AniList.${r.pushed ? ` Uploaded ${r.pushed} show${r.pushed === 1 ? "" : "s"} from this browser.` : ""}`); }
+  catch (e) { say(esc(e.message), true); }
+}
+
+/* ---------- add anime ---------- */
+let qTimer = null, qSeq = 0;
+$("q").addEventListener("input", () => {
+  clearTimeout(qTimer);
+  const q = $("q").value.trim();
+  if (q.length < 2) { $("results").innerHTML = ""; return; }
+  qTimer = setTimeout(async () => {
+    const seq = ++qSeq;
+    $("results").innerHTML = `<div class="msg">Searching…</div>`;
+    try {
+      const res = await T.search(q);
+      if (seq !== qSeq) return;
+      $("results").innerHTML = res.length ? `<div class="list">${res.map(m => resultRow(m)).join("")}</div>` : `<div class="msg">No anime found for "${esc(q)}".</div>`;
+      $("results").querySelectorAll("select[data-add]").forEach(sel => sel.onchange = async () => {
+        const m = res.find(x => x.id === Number(sel.dataset.add));
+        if (!sel.value) return;
+        if (sel.value === "REMOVE") await T.remove(m.id); else await T.set(m.id, { status: sel.value }, m);
+        sel.outerHTML = addSelect(m);
+        $("q").dispatchEvent(new Event("input"));
+      });
+    } catch (e) { if (seq === qSeq) $("results").innerHTML = `<div class="msg err">Search failed: ${esc(e.message)}</div>`; }
+  }, 300);
+});
+function addSelect(m) {
+  const e = T.entry(m.id);
+  return `<select data-add="${m.id}" aria-label="Add ${esc(m.title)} to a list">
+    <option value="">${e ? "✓ " + T.LABELS[e.status] : "+ Add to…"}</option>
+    ${T.STATUSES.map(s => `<option value="${s}">${T.LABELS[s]}</option>`).join("")}${e ? `<option value="REMOVE">Remove from my list</option>` : ""}</select>`;
+}
+function resultRow(m) {
+  return `<div class="row">${m.cover ? `<img src="${esc(m.cover)}" alt="" loading="lazy">` : `<div class="ph"></div>`}
+    <div><div class="t"><a href="${esc(m.url)}" target="_blank" rel="noopener">${esc(m.title)}</a></div>
+    <div class="meta">${metaBits(m)}</div><div class="ctrls">${addSelect(m)}</div></div></div>`;
+}
+function metaBits(m) {
+  return [FORMAT[m.format] || m.format, m.season ? `${cap(m.season)} ${m.seasonYear}` : m.seasonYear,
+          m.episodes ? `${m.episodes} ep${m.episodes === 1 ? "" : "s"}${m.duration ? ` · ${m.duration} min` : ""}` : null,
+          m.studio].filter(Boolean).map(x => `<span>${esc(x)}</span>`).join("");
+}
+
+/* ---------- lists ---------- */
+function view() { const h = location.hash.slice(1); return VIEWS.find(v => v[0] === h) || VIEWS[0]; }
+function renderTabs() {
+  const cur = view()[0];
+  const counts = {}; T.entries().forEach(e => counts[e.status] = (counts[e.status] || 0) + 1);
+  $("tabs").innerHTML = VIEWS.map(([k, s, l]) => `<a href="#${k}" ${k === cur ? 'aria-current="page"' : ""}>${l}${s ? `<span class="n">${counts[s] || 0}</span>` : ""}</a>`).join("");
+}
+function renderToolbar(status) {
+  if (!status) { $("toolbar").innerHTML = ""; return; }
+  const list = T.entries().filter(e => e.status === status);
+  const years = [...new Set(list.map(e => e.seasonYear).filter(Boolean))].sort((a, b) => b - a);
+  const genres = [...new Set(list.flatMap(e => e.genres || []))].sort();
+  const formats = [...new Set(list.map(e => e.format).filter(Boolean))];
+  const opt = (v, l, cur) => `<option value="${esc(v)}" ${String(cur) === String(v) ? "selected" : ""}>${esc(l)}</option>`;
+  $("toolbar").innerHTML = `
+    <input id="f-text" type="search" placeholder="Find in this list" value="${esc(filt.text)}" aria-label="Find in this list">
+    <select id="f-sort" aria-label="Sort">${[["updated", "Recently updated"], ["title", "Title"], ["score", "Score"], ["progress", "Progress"], ["year", "Year"], ["new", "New episodes first"]].map(([v, l]) => opt(v, "Sort: " + l, filt.sort)).join("")}</select>
+    <select id="f-format" aria-label="Format">${opt("", "All formats", filt.format)}${formats.map(f => opt(f, FORMAT[f] || f, filt.format)).join("")}</select>
+    <select id="f-year" aria-label="Year">${opt("", "All years", filt.year)}${years.map(y => opt(y, y, filt.year)).join("")}</select>
+    <select id="f-genre" aria-label="Genre">${opt("", "All genres", filt.genre)}${genres.map(g => opt(g, g, filt.genre)).join("")}</select>`;
+  const upd = () => { filt = { sort: $("f-sort").value, format: $("f-format").value, year: $("f-year").value, genre: $("f-genre").value, text: $("f-text").value }; prefs.set("filters", filt); renderList(status, false); };
+  ["f-sort", "f-format", "f-year", "f-genre"].forEach(id => $(id).onchange = upd);
+  $("f-text").oninput = upd;
+}
+function sorted(list) {
+  const t = e => (e.title || "").toLowerCase();
+  const by = { updated: (a, b) => b.updatedAt - a.updatedAt, title: (a, b) => t(a).localeCompare(t(b)),
+    score: (a, b) => (b.score || 0) - (a.score || 0) || t(a).localeCompare(t(b)),
+    progress: (a, b) => (b.progress || 0) - (a.progress || 0), year: (a, b) => (b.seasonYear || 0) - (a.seasonYear || 0) || t(a).localeCompare(t(b)),
+    new: (a, b) => T.behind(b) - T.behind(a) || b.updatedAt - a.updatedAt };
+  return list.sort(by[filt.sort] || by.updated);
+}
+function entryRow(e) {
+  const nb = T.behind(e);
+  const total = e.episodes || "?";
+  return `<div class="row" data-id="${e.id}">${e.cover ? `<img src="${esc(e.cover)}" alt="" loading="lazy">` : `<div class="ph"></div>`}
+  <div><div class="t"><a href="${esc(e.url || `https://anilist.co/anime/${e.id}`)}" target="_blank" rel="noopener">${esc(e.title)}</a></div>
+    <div class="meta">${metaBits(e)}${nb ? `<span class="new">${nb} new episode${nb === 1 ? "" : "s"}</span>` : ""}${e.synced === false && T.auth() ? `<span>Waiting to sync</span>` : ""}</div>
+    <div class="ctrls">
+      <span class="prog"><button data-act="minus" aria-label="One episode fewer" ${!e.progress ? "disabled" : ""}>−</button><span>${e.progress || 0} / ${total}</span><button data-act="plus" aria-label="Mark next episode watched" ${e.episodes && e.progress >= e.episodes ? "disabled" : ""}>+</button></span>
+      <select data-act="status" aria-label="List">${T.STATUSES.map(s => `<option value="${s}" ${s === e.status ? "selected" : ""}>${T.LABELS[s]}</option>`).join("")}</select>
+      <select data-act="score" aria-label="Score"><option value="0">Score –</option>${[10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map(n => `<option value="${n}" ${Math.round(e.score) === n ? "selected" : ""}>Score ${n}</option>`).join("")}</select>
+      <label>Rewatched <input type="number" min="0" max="99" value="${e.repeat || 0}" data-act="repeat" aria-label="Times rewatched"></label>
+      <button class="rm ${confirmId === e.id ? "confirm" : ""}" data-act="remove">${confirmId === e.id ? "Tap again to remove" : "Remove"}</button>
+    </div></div></div>`;
+}
+function renderList(status, withToolbar = true) {
+  if (withToolbar) renderToolbar(status);
+  const q = (filt.text || "").toLowerCase();
+  let list = T.entries().filter(e => e.status === status
+    && (!filt.format || e.format === filt.format) && (!filt.year || String(e.seasonYear) === String(filt.year))
+    && (!filt.genre || (e.genres || []).includes(filt.genre)) && (!q || (e.title || "").toLowerCase().includes(q) || (e.romaji || "").toLowerCase().includes(q)));
+  const label = T.LABELS[status];
+  const all = T.entries().filter(e => e.status === status).length;
+  $("out").innerHTML = list.length ? `<div class="list">${sorted(list).map(entryRow).join("")}</div>`
+    : `<div class="list"><div class="empty">${all ? "Nothing in this list matches the filters." : `Nothing in ${label} yet. Search above to add a show.`}</div></div>`;
+}
+$("out").addEventListener("click", async ev => {
+  const b = ev.target.closest("[data-act]"); if (!b || b.tagName === "SELECT" || b.tagName === "INPUT") return;
+  const id = Number(b.closest(".row").dataset.id), e = T.entry(id); if (!e) return;
+  if (b.dataset.act === "plus") await T.set(id, { progress: (e.progress || 0) + 1 });
+  if (b.dataset.act === "minus") await T.set(id, { progress: (e.progress || 0) - 1 });
+  if (b.dataset.act === "remove") { if (confirmId === id) { confirmId = null; await T.remove(id); } else { confirmId = id; render(); } }
+});
+$("out").addEventListener("change", async ev => {
+  const el = ev.target; const act = el.dataset.act; if (!act) return;
+  const id = Number(el.closest(".row").dataset.id);
+  if (act === "status") await T.set(id, { status: el.value });
+  if (act === "score") await T.set(id, { score: Number(el.value) });
+  if (act === "repeat") await T.set(id, { repeat: Math.max(0, Number(el.value) || 0) });
+});
+
+/* ---------- stats ---------- */
+function renderStats() {
+  $("toolbar").innerHTML = "";
+  const all = T.entries();
+  if (!all.length) { $("out").innerHTML = `<div class="list"><div class="empty">Add some shows to see stats.</div></div>`; return; }
+  const eps = all.reduce((n, e) => n + (e.progress || 0) + (e.repeat || 0) * (e.episodes || 0), 0);
+  const mins = all.reduce((n, e) => n + ((e.progress || 0) + (e.repeat || 0) * (e.episodes || 0)) * (e.duration || 24), 0);
+  const scored = all.filter(e => e.score > 0);
+  const mean = scored.length ? (scored.reduce((n, e) => n + e.score, 0) / scored.length).toFixed(1) : "–";
+  const counts = {}; all.forEach(e => counts[e.status] = (counts[e.status] || 0) + 1);
+  const tally = f => { const m = {}; all.filter(e => e.status !== "PLANNING").forEach(e => [].concat(f(e) || []).forEach(k => m[k] = (m[k] || 0) + 1)); return Object.entries(m).sort((a, b) => b[1] - a[1]).slice(0, 8); };
+  const bars = rows => { const max = Math.max(1, ...rows.map(r => r[1])); return `<div class="bars">${rows.map(([k, v]) => `<div class="bar"><span class="k">${esc(k)}</span><div class="track"><div class="fill" style="width:${(v / max * 100).toFixed(1)}%"></div></div><span class="c">${v}</span></div>`).join("")}</div>`; };
+  const dist = Array.from({ length: 10 }, (_, i) => scored.filter(e => Math.round(e.score) === i + 1).length);
+  const dmax = Math.max(1, ...dist);
+  $("out").innerHTML = `<div style="display:grid;gap:14px">
+    <div class="grid">
+      <div class="stat"><div class="v">${all.length}</div><div class="l">Shows in your list</div></div>
+      <div class="stat"><div class="v">${eps.toLocaleString()}</div><div class="l">Episodes watched</div></div>
+      <div class="stat"><div class="v">${(mins / 1440).toFixed(1)}</div><div class="l">Days watched</div></div>
+      <div class="stat"><div class="v">${mean}</div><div class="l">Mean score (${scored.length} scored)</div></div>
+    </div>
+    <div class="panel"><h2>By list</h2>${bars(T.STATUSES.map(s => [T.LABELS[s], counts[s] || 0]))}</div>
+    <div class="panel"><h2>Score spread</h2>${scored.length ? `<div class="scores">${dist.map(n => `<div style="height:${(n / dmax * 100).toFixed(1)}%" title="${n} show${n === 1 ? "" : "s"}"></div>`).join("")}</div><div class="scorelab">${dist.map((_, i) => `<span>${i + 1}</span>`).join("")}</div>` : `<p class="sub" style="margin:0">Score a few shows to see how your ratings spread out.</p>`}</div>
+    <div class="panel"><h2>Top genres</h2>${bars(tally(e => e.genres))}</div>
+    <div class="panel"><h2>Top studios</h2>${bars(tally(e => e.studio))}</div>
+    <div class="panel"><h2>Formats</h2>${bars(tally(e => FORMAT[e.format] || e.format))}</div>
+    <p class="sub" style="margin:0;font-size:12.5px">Genres, studios and formats count shows you've started (everything but the Watchlist). Days watched assumes 24-minute episodes when a show's length isn't listed.</p>
+  </div>`;
+}
+
+/* ---------- import & export ---------- */
+function renderBackup() {
+  $("toolbar").innerHTML = "";
+  $("out").innerHTML = `<div class="backup">
+    <div class="panel"><h2>Back up your list</h2><p>Saves every show, status, progress, score and rewatch count as a file you can keep or import later.</p><button class="btn primary" id="exp">Download backup</button></div>
+    <div class="panel"><h2>Restore a backup</h2><p>Adds the shows from an Anime Tracker backup file. Shows already in your list are replaced by the backup's version.</p><input type="file" id="impJson" accept=".json,application/json"></div>
+    <div class="panel"><h2>Import from MyAnimeList</h2><p>On MyAnimeList, go to your profile's <b>Export</b> page, export your anime list, unzip the download, and choose the .xml file here. Shows are matched by their MyAnimeList ID.</p><input type="file" id="impMal" accept=".xml,text/xml"></div>
+    ${T.auth() ? `<p class="sub" style="margin:0;font-size:12.5px">You're logged in, so imported shows are uploaded to your AniList list too.</p>` : ""}
+  </div>`;
+  $("exp").onclick = () => {
+    const blob = new Blob([T.exportJson()], { type: "application/json" });
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
+    a.download = `anime-tracker-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+  const read = f => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsText(f); });
+  $("impJson").onchange = async ev => {
+    const f = ev.target.files[0]; if (!f) return;
+    try { const n = T.importJson(await read(f)); say(`Restored ${n} show${n === 1 ? "" : "s"} from the backup.`); if (T.auth()) await doSync(); }
+    catch (e) { say(esc(e.message || "That file couldn't be read."), true); }
+  };
+  $("impMal").onchange = async ev => {
+    const f = ev.target.files[0]; if (!f) return;
+    try {
+      const r = await T.importMalXml(await read(f), (d, t) => say(`Importing from MyAnimeList… ${d} of ${t}`));
+      say(`Imported ${r.matched} of ${r.total} shows from MyAnimeList.${r.total > r.matched ? ` ${r.total - r.matched} couldn't be matched on AniList.` : ""}`);
+      if (T.auth()) await doSync();
+    } catch (e) { say(esc(e.message || "That file couldn't be read."), true); }
+  };
+}
+
+/* ---------- page ---------- */
+function render() {
+  renderAccount(); renderTabs();
+  const [k, status] = view();
+  if (k === "stats") renderStats(); else if (k === "backup") renderBackup(); else renderList(status);
+}
+T.onChange(() => { if (document.activeElement && document.activeElement.id === "f-text") { renderAccount(); renderTabs(); renderList(view()[1], false); } else render(); });
+window.addEventListener("hashchange", () => {
+  if (/access_token=/.test(location.hash)) { start(); return; }
+  confirmId = null; render();
+});
+
+async function start() {
+  try { if (await T.finishLogin()) say("Logged in with AniList. Syncing your list…"); }
+  catch (e) { say("AniList login didn't finish: " + esc(e.message), true); }
+  render();
+  if (T.auth()) { try { const r = await T.sync(); if (r.pushed || r.pulled) say(`Synced with AniList.${r.pushed ? ` Uploaded ${r.pushed} show${r.pushed === 1 ? "" : "s"} from this browser.` : ""}`); else say(""); } catch (e) { say(esc(e.message), true); } }
+  // Refresh episode counts and airing info for shows still airing or not out yet.
+  const live = T.entries().filter(e => e.airStatus !== "FINISHED" && e.status !== "DROPPED").map(e => e.id);
+  if (live.length) T.refreshMedia(live).catch(() => {});
+}
+start();
+</script>
+</body>
+</html>

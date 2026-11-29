@@ -1,0 +1,291 @@
+/* Anime Tracker core: list storage and AniList sync.
+ *
+ * Shared by the tracker (/anime-tracker/) and the schedule site (/anime-schedule/).
+ * Both sites are on eonicmystic.github.io, so they share this browser's storage
+ * and see the same list and login.
+ *
+ * - Without logging in, the list is saved in this browser only.
+ * - After logging in with AniList, every change is also saved to the AniList
+ *   account, and the list is pulled from AniList on each visit.
+ */
+(function () {
+  "use strict";
+
+  // AniList API client ID for this site (public; created at anilist.co/settings/developer).
+  const CLIENT_ID = "58441";
+  const API = "https://graphql.anilist.co";
+  const LIST_KEY = "tracker:list";
+  const AUTH_KEY = "tracker:auth";
+
+  const STATUSES = ["CURRENT", "PLANNING", "COMPLETED", "PAUSED", "DROPPED"];
+  const LABELS = { CURRENT: "Watching", PLANNING: "Watchlist", COMPLETED: "Completed", PAUSED: "Paused", DROPPED: "Dropped", REPEATING: "Watching" };
+
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} },
+    del(k) { try { localStorage.removeItem(k); } catch (e) {} },
+  };
+
+  const listeners = new Set();
+  let data = load();
+  let syncing = null;
+
+  function load() {
+    const d = store.get(LIST_KEY, null) || {};
+    return { version: 1, entries: d.entries || {}, deleted: d.deleted || {} };
+  }
+  function save() { store.set(LIST_KEY, data); listeners.forEach(fn => { try { fn(); } catch (e) {} }); }
+
+  // Other tabs (or the other site in another tab) changed the list.
+  window.addEventListener("storage", e => { if (e.key === LIST_KEY || e.key === AUTH_KEY) { data = load(); listeners.forEach(fn => fn()); } });
+
+  /* ---------- login (AniList implicit grant: the token comes back in the URL #fragment) ---------- */
+
+  function auth() {
+    const a = store.get(AUTH_KEY, null);
+    if (!a || !a.token) return null;
+    if (a.expires && Date.now() > a.expires) { store.del(AUTH_KEY); return null; }
+    return a;
+  }
+  function loginUrl() {
+    return `https://anilist.co/api/v2/oauth/authorize?client_id=${encodeURIComponent(CLIENT_ID)}&response_type=token`;
+  }
+  function configured() { return /^\d+$/.test(CLIENT_ID); }
+
+  // Called on page load: picks up the token AniList sends back after login.
+  async function finishLogin() {
+    const m = location.hash.match(/access_token=([^&]+)/);
+    if (!m) return false;
+    const token = decodeURIComponent(m[1]);
+    const exp = location.hash.match(/expires_in=(\d+)/);
+    history.replaceState(null, "", location.pathname + location.search);
+    store.set(AUTH_KEY, { token, expires: exp ? Date.now() + Number(exp[1]) * 1000 : null });
+    try {
+      const v = await gql(`{ Viewer { id name avatar { medium } } }`, {}, true);
+      store.set(AUTH_KEY, { ...store.get(AUTH_KEY, {}), userId: v.Viewer.id, name: v.Viewer.name, avatar: v.Viewer.avatar && v.Viewer.avatar.medium });
+    } catch (e) { store.del(AUTH_KEY); throw e; }
+    return true;
+  }
+  function logout() { store.del(AUTH_KEY); listeners.forEach(fn => fn()); }
+
+  /* ---------- AniList API ---------- */
+
+  async function gql(query, variables, withAuth) {
+    const headers = { "Content-Type": "application/json", Accept: "application/json" };
+    const a = auth();
+    if (withAuth) { if (!a) throw new Error("Not logged in"); headers.Authorization = "Bearer " + a.token; }
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const r = await fetch(API, { method: "POST", headers, body: JSON.stringify({ query, variables }) });
+      if (r.status === 429 && attempt < 2) { await new Promise(res => setTimeout(res, 2000 * (attempt + 1))); continue; }
+      const j = await r.json().catch(() => ({}));
+      if (r.status === 401 || (j.errors || []).some(e => e.status === 401 || /invalid token/i.test(e.message || ""))) {
+        store.del(AUTH_KEY); listeners.forEach(fn => fn());
+        throw new Error("Your AniList login expired. Log in again to keep syncing.");
+      }
+      if (!r.ok || j.errors) throw new Error((j.errors && j.errors[0] && j.errors[0].message) || `AniList error ${r.status}`);
+      return j.data;
+    }
+  }
+
+  const MEDIA = `id idMal title { english romaji } coverImage { medium large } episodes duration format season seasonYear status
+    genres studios(isMain: true) { nodes { name } } nextAiringEpisode { episode airingAt } siteUrl`;
+
+  function mediaInfo(m) {
+    return {
+      title: (m.title && (m.title.english || m.title.romaji)) || "Untitled",
+      romaji: m.title && m.title.romaji,
+      cover: m.coverImage && (m.coverImage.medium || m.coverImage.large),
+      episodes: m.episodes || null,
+      duration: m.duration || null,
+      format: m.format || null,
+      season: m.season || null,
+      seasonYear: m.seasonYear || null,
+      airStatus: m.status || null,
+      aired: m.status === "FINISHED" ? (m.episodes || null) : (m.nextAiringEpisode ? m.nextAiringEpisode.episode - 1 : null),
+      nextAiring: m.nextAiringEpisode ? m.nextAiringEpisode.airingAt * 1000 : null,
+      genres: m.genres || [],
+      studio: m.studios && m.studios.nodes && m.studios.nodes[0] ? m.studios.nodes[0].name : null,
+      url: m.siteUrl || `https://anilist.co/anime/${m.id}`,
+      malId: m.idMal || null,
+    };
+  }
+
+  async function search(q) {
+    const d = await gql(`query ($q: String) { Page(perPage: 20) { media(search: $q, type: ANIME, sort: SEARCH_MATCH, isAdult: false) { ${MEDIA} } } }`, { q });
+    return d.Page.media.map(m => ({ id: m.id, ...mediaInfo(m) }));
+  }
+
+  // Refresh cover, episode counts and airing info for the given shows (public data, no login needed).
+  async function refreshMedia(ids) {
+    ids = [...new Set(ids.map(Number))].filter(Boolean);
+    for (let i = 0; i < ids.length; i += 50) {
+      const d = await gql(`query ($ids: [Int]) { Page(perPage: 50) { media(id_in: $ids, type: ANIME) { ${MEDIA} } } }`, { ids: ids.slice(i, i + 50) });
+      d.Page.media.forEach(m => { const e = data.entries[m.id]; if (e) Object.assign(e, mediaInfo(m)); });
+    }
+    save();
+  }
+
+  /* ---------- list changes ---------- */
+
+  function entry(id) { return data.entries[id] || null; }
+  function entries() { return Object.values(data.entries); }
+
+  // Add or change a show. media: info from search or the schedule (title, cover, episodes...).
+  async function set(id, changes, media) {
+    id = Number(id);
+    const now = Date.now();
+    const old = data.entries[id];
+    const e = Object.assign({ id, status: "PLANNING", progress: 0, score: 0, repeat: 0 }, old || {}, media || {}, changes, { updatedAt: now, synced: false });
+    e.progress = Math.max(0, e.progress || 0);
+    // Status follows progress unless the change sets a status itself:
+    // marking an episode starts a Watchlist show, and the last episode finishes it.
+    if (changes.progress != null && changes.status == null) {
+      if (e.episodes && e.progress >= e.episodes) { e.progress = e.episodes; e.status = "COMPLETED"; }
+      else if (e.progress > 0 && e.status === "PLANNING") e.status = "CURRENT";
+      else if (e.status === "COMPLETED" && e.episodes && e.progress < e.episodes) e.status = "CURRENT";
+    }
+    if (changes.status === "COMPLETED" && e.episodes) e.progress = e.episodes;
+    data.entries[id] = e;
+    delete data.deleted[id];
+    save();
+    if (auth()) await pushEntry(e).catch(err => { notifyError(err); });
+    return e;
+  }
+
+  async function remove(id) {
+    id = Number(id);
+    const e = data.entries[id];
+    if (!e) return;
+    delete data.entries[id];
+    data.deleted[id] = { at: Date.now(), listId: e.listId || null };
+    save();
+    if (auth()) await pushDelete(id).catch(err => notifyError(err));
+  }
+
+  async function pushEntry(e) {
+    const d = await gql(`mutation ($mediaId: Int, $status: MediaListStatus, $progress: Int, $scoreRaw: Int, $repeat: Int) {
+      SaveMediaListEntry(mediaId: $mediaId, status: $status, progress: $progress, scoreRaw: $scoreRaw, repeat: $repeat) { id updatedAt } }`,
+      { mediaId: e.id, status: e.status, progress: e.progress || 0, scoreRaw: Math.round((e.score || 0) * 10), repeat: e.repeat || 0 }, true);
+    const cur = data.entries[e.id];
+    if (cur && cur.updatedAt === e.updatedAt) { cur.synced = true; cur.listId = d.SaveMediaListEntry.id; save(); }
+  }
+
+  async function pushDelete(id) {
+    const del = data.deleted[id];
+    if (!del) return;
+    let listId = del.listId;
+    if (!listId) {
+      const a = auth();
+      const d = await gql(`query ($u: Int, $m: Int) { MediaList(userId: $u, mediaId: $m) { id } }`, { u: a.userId, m: id }, true).catch(() => null);
+      listId = d && d.MediaList && d.MediaList.id;
+    }
+    if (listId) await gql(`mutation ($id: Int) { DeleteMediaListEntry(id: $id) { deleted } }`, { id: listId }, true);
+    delete data.deleted[id];
+    save();
+  }
+
+  /* ---------- sync with AniList ---------- */
+
+  // Pull the AniList list and merge: newer change wins; local-only shows are uploaded.
+  async function sync() {
+    if (!auth()) return { pulled: 0, pushed: 0 };
+    if (syncing) return syncing;
+    syncing = (async () => {
+      const a = auth();
+      const d = await gql(`query ($u: Int) { MediaListCollection(userId: $u, type: ANIME) { lists { entries {
+          id mediaId status progress repeat updatedAt score(format: POINT_10_DECIMAL) media { ${MEDIA} } } } } }`, { u: a.userId }, true);
+      const remote = {};
+      d.MediaListCollection.lists.forEach(l => l.entries.forEach(r => { remote[r.mediaId] = r; }));
+      let pulled = 0, pushed = 0;
+      // Remote shows: take AniList's version unless this browser changed it more recently.
+      for (const [mid, r] of Object.entries(remote)) {
+        const local = data.entries[mid];
+        const del = data.deleted[mid];
+        if (del && !del.synced && del.at > r.updatedAt * 1000) { del.listId = r.id; await pushDelete(Number(mid)); continue; }
+        if (local && !local.synced && local.updatedAt > r.updatedAt * 1000) { local.listId = r.id; await pushEntry(local); pushed++; continue; }
+        data.entries[mid] = Object.assign({}, local || {}, mediaInfo(r.media), {
+          id: Number(mid), listId: r.id, status: r.status === "REPEATING" ? "CURRENT" : r.status,
+          progress: r.progress || 0, score: r.score || 0, repeat: r.repeat || 0,
+          updatedAt: r.updatedAt * 1000, synced: true,
+        });
+        delete data.deleted[mid];
+        pulled++;
+      }
+      // Shows only in this browser: upload the ones added or changed here; drop ones removed on AniList.
+      for (const [mid, e] of Object.entries(data.entries)) {
+        if (remote[mid]) continue;
+        if (!e.synced) { await pushEntry(e); pushed++; }
+        else delete data.entries[mid];  // was synced before, so it was removed on AniList
+      }
+      for (const mid of Object.keys(data.deleted)) if (!remote[mid]) delete data.deleted[mid];
+      save();
+      return { pulled, pushed };
+    })();
+    try { return await syncing; } finally { syncing = null; }
+  }
+
+  function pending() { return entries().filter(e => !e.synced).length + Object.keys(data.deleted).length; }
+
+  /* ---------- import / export ---------- */
+
+  function exportJson() {
+    return JSON.stringify({ app: "anime-tracker", version: 1, exported: new Date().toISOString(), entries: entries() }, null, 1);
+  }
+
+  // Our own backup file. Returns the number of shows imported.
+  function importJson(text) {
+    const j = JSON.parse(text);
+    if (!j || !Array.isArray(j.entries)) throw new Error("That file isn't an Anime Tracker backup.");
+    let n = 0;
+    j.entries.forEach(e => { if (e && e.id) { data.entries[e.id] = Object.assign({}, e, { synced: false, updatedAt: Date.now() }); n++; } });
+    save();
+    return n;
+  }
+
+  // MyAnimeList XML export (Profile > Export > Anime List). Matches shows to AniList by MAL ID.
+  async function importMalXml(text, onProgress) {
+    const doc = new DOMParser().parseFromString(text, "text/xml");
+    const rows = [...doc.querySelectorAll("anime")];
+    if (!rows.length) throw new Error("No anime found in that file. Use the XML from MyAnimeList's Export page.");
+    const map = { "Watching": "CURRENT", "Completed": "COMPLETED", "On-Hold": "PAUSED", "Dropped": "DROPPED", "Plan to Watch": "PLANNING" };
+    const items = rows.map(r => {
+      const t = s => (r.querySelector(s) || {}).textContent || "";
+      return { mal: Number(t("series_animedb_id")), status: map[t("my_status")] || "PLANNING",
+               progress: Number(t("my_watched_episodes")) || 0, score: Number(t("my_score")) || 0,
+               repeat: Number(t("my_times_watched")) || 0, title: t("series_title") };
+    }).filter(i => i.mal);
+    let done = 0, matched = 0;
+    for (let i = 0; i < items.length; i += 50) {
+      const chunk = items.slice(i, i + 50);
+      const d = await gql(`query ($ids: [Int]) { Page(perPage: 50) { media(idMal_in: $ids, type: ANIME) { ${MEDIA} } } }`, { ids: chunk.map(c => c.mal) });
+      const byMal = {}; d.Page.media.forEach(m => { byMal[m.idMal] = m; });
+      chunk.forEach(c => {
+        const m = byMal[c.mal];
+        if (m) {
+          data.entries[m.id] = Object.assign({ id: m.id }, mediaInfo(m), { status: c.status, progress: c.progress, score: c.score, repeat: c.repeat, updatedAt: Date.now(), synced: false });
+          matched++;
+        }
+      });
+      done += chunk.length;
+      if (onProgress) onProgress(done, items.length);
+    }
+    save();
+    return { total: items.length, matched };
+  }
+
+  /* ---------- helpers ---------- */
+
+  const errorListeners = new Set();
+  function notifyError(err) { errorListeners.forEach(fn => fn(err)); }
+
+  // Episodes out but not marked watched yet.
+  function behind(e) { return e && e.aired != null ? Math.max(0, e.aired - (e.progress || 0)) : 0; }
+
+  window.Tracker = {
+    STATUSES, LABELS, configured, loginUrl, finishLogin, logout, auth,
+    entry, entries, set, remove, sync, pending, search, refreshMedia, behind,
+    exportJson, importJson, importMalXml,
+    onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+    onError(fn) { errorListeners.add(fn); return () => errorListeners.delete(fn); },
+  };
+})();
