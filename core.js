@@ -392,6 +392,98 @@
     return { total: items.length, matched, added: Object.keys(seen).length, unmatched, merged, changed };
   }
 
+  /* ---------- schedule data and next-episode countdowns ----------
+   * The anime schedule (/anime-schedule/) publishes each season's US release times in CST.
+   * Both sites read it to show when each show's next episode comes out. */
+
+  const CST = -6 * 3600e3;  // the schedule uses CST (UTC-6) all year
+  let schedCache = null;
+  async function loadSchedule() {
+    if (schedCache && Date.now() - schedCache.at < 10 * 60e3) return schedCache.data;
+    const idx = await (await fetch("/anime-schedule/data/index.json", { cache: "no-cache" })).json();
+    if (!idx.current) return null;
+    const season = await (await fetch(`/anime-schedule/data/seasons/${idx.current.key}.json`, { cache: "no-cache" })).json();
+    schedCache = { at: Date.now(), data: season };
+    return season;
+  }
+  // "YYYY-MM-DDTHH:MM" or "YYYY-MM-DD" in CST -> milliseconds
+  function cstMs(text) {
+    const [d, t] = text.split("T"), [y, mo, da] = d.split("-").map(Number), [h, mi] = (t || "00:00").split(":").map(Number);
+    return Date.UTC(y, mo - 1, da, h, mi) - CST;
+  }
+  // When a schedule show's next US episode comes out: { at (ms), ep (number or null), est, out }.
+  // "out" means it came out within the last hour. Null when nothing more is coming.
+  function nextRelease(s, now = Date.now()) {
+    if (!s) return null;
+    for (const u of s.upcoming || []) {
+      const at = cstMs(u.at);
+      if (at > now - 3600e3) return { at, ep: u.ep || null, est: false, out: at <= now };
+    }
+    if (s.status === "FINISHED" || s.status === "CANCELLED" || !s.time || s.weekday == null) return null;
+    // No timetable entry: use the weekly slot, starting no earlier than the premiere or the end of a break.
+    let start = now;
+    if (s.premiere) start = Math.max(start, cstMs(s.premiere));
+    if (s.delay && s.delay.until) start = Math.max(start, cstMs(s.delay.until));
+    const [h, mi] = s.time.split(":").map(Number);
+    const local = new Date(start + CST);  // CST wall clock, read with UTC getters
+    let at = Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate(), h, mi) - CST;
+    const dow = (new Date(at + CST).getUTCDay() + 6) % 7;  // 0 = Monday
+    at += ((s.weekday - dow + 7) % 7) * 86400e3;
+    if (at < start) at += 7 * 86400e3;
+    const premiereAhead = s.premiere && cstMs(s.premiere) > now;
+    let ep = premiereAhead ? 1 : (s.aired != null ? s.aired + 1 : null);
+    if (ep && s.episodes && ep > s.episodes) return null;
+    return { at, ep, est: true, out: false };
+  }
+  function countdown(at, now = Date.now()) {
+    const d = at - now;
+    if (d <= 0) return "Out now";
+    const m = Math.floor(d / 60e3), h = Math.floor(m / 60), days = Math.floor(h / 24);
+    if (m < 60) return `in ${m}m`;
+    if (h < 24) return `in ${h}h ${m % 60}m`;
+    return `in ${days}d ${h % 24}h`;
+  }
+  // "Sat 9:00 AM" in CST, with the date added when it's a week or more away.
+  function whenText(at, now = Date.now()) {
+    const d = new Date(at + CST);
+    const days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], mons = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let h = d.getUTCHours(); const ap = h < 12 ? "AM" : "PM"; h = h % 12 || 12;
+    const t = `${h}:${String(d.getUTCMinutes()).padStart(2, "0")} ${ap}`;
+    return `${days[d.getUTCDay()]}${at - now >= 7 * 86400e3 ? `, ${mons[d.getUTCMonth()]} ${d.getUTCDate()}` : ""} ${t}`;
+  }
+
+  /* ---------- sequels ----------
+   * New seasons (airing or announced) of shows you've watched that aren't in your list yet. */
+  const SEQ_KEY = "tracker:sequels", SEQ_DISMISS = "tracker:sequels:dismissed";
+  async function findSequels(force) {
+    const cached = store.get(SEQ_KEY, null);
+    if (!force && cached && Date.now() - cached.at < 24 * 3600e3) return filterSeq(cached.items);
+    const ids = entries().filter(e => e.id > 0 && ["COMPLETED", "CURRENT", "REPEATING", "PAUSED"].includes(e.status)).map(e => e.id);
+    const found = {};
+    for (let i = 0; i < ids.length; i += 25) {
+      const d = await gql(`query ($ids: [Int]) { Page(perPage: 25) { media(id_in: $ids, type: ANIME) { id title { english romaji }
+        relations { edges { relationType(version: 2) node { id type format status episodes season seasonYear startDate { year month day }
+        title { english romaji } coverImage { medium } siteUrl } } } } } }`, { ids: ids.slice(i, i + 25) });
+      d.Page.media.forEach(m => (m.relations.edges || []).forEach(ed => {
+        const n = ed.node;
+        if (ed.relationType !== "SEQUEL" || n.type !== "ANIME" || !["RELEASING", "NOT_YET_RELEASED"].includes(n.status)) return;
+        found[n.id] = { id: n.id, title: (n.title.english || n.title.romaji), cover: n.coverImage && n.coverImage.medium, url: n.siteUrl,
+          format: n.format, status: n.status, episodes: n.episodes, season: n.season, seasonYear: n.seasonYear,
+          start: n.startDate && n.startDate.year ? [n.startDate.year, n.startDate.month, n.startDate.day] : null,
+          after: (m.title.english || m.title.romaji) };
+      }));
+      if (i + 25 < ids.length) await sleep(1500);
+    }
+    const items = Object.values(found);
+    store.set(SEQ_KEY, { at: Date.now(), items });
+    return filterSeq(items);
+  }
+  function filterSeq(items) {
+    const dis = store.get(SEQ_DISMISS, []);
+    return items.filter(x => !data.entries[x.id] && !dis.includes(x.id));
+  }
+  function dismissSequel(id) { const dis = store.get(SEQ_DISMISS, []); if (!dis.includes(id)) dis.push(id); store.set(SEQ_DISMISS, dis); listeners.forEach(fn => fn()); }
+
   /* ---------- helpers ---------- */
 
   const errorListeners = new Set();
@@ -401,7 +493,7 @@
   function behind(e) { return e && e.aired != null ? Math.max(0, e.aired - (e.progress || 0)) : 0; }
 
   window.Tracker = {
-    STATUSES, LABELS, isCustom, addCustom, linkCustom, configured, loginUrl, finishLogin, logout, auth,
+    STATUSES, LABELS, loadSchedule, nextRelease, countdown, whenText, findSequels, dismissSequel, isCustom, addCustom, linkCustom, configured, loginUrl, finishLogin, logout, auth,
     entry, entries, set, remove, sync, pending, search, refreshMedia, behind,
     exportJson, importJson, importMalXml,
     onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); },
