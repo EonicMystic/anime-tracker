@@ -17,8 +17,8 @@
   const LIST_KEY = "tracker:list";
   const AUTH_KEY = "tracker:auth";
 
-  const STATUSES = ["CURRENT", "PLANNING", "COMPLETED", "PAUSED", "DROPPED"];
-  const LABELS = { CURRENT: "Watching", PLANNING: "Watchlist", COMPLETED: "Completed", PAUSED: "Paused", DROPPED: "Dropped", REPEATING: "Watching" };
+  const STATUSES = ["CURRENT", "REPEATING", "PLANNING", "COMPLETED", "PAUSED", "DROPPED"];
+  const LABELS = { CURRENT: "Watching", REPEATING: "Rewatching", PLANNING: "Watchlist", COMPLETED: "Completed", PAUSED: "Paused", DROPPED: "Dropped" };
 
   const store = {
     get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
@@ -215,8 +215,14 @@
     e.progress = Math.max(0, e.progress || 0);
     // Status follows progress unless the change sets a status itself:
     // marking an episode starts a Watchlist show, and the last episode finishes it.
+    // Starting a rewatch begins a fresh watch-through at episode 0.
+    if (changes.status === "REPEATING" && (!old || old.status !== "REPEATING") && changes.progress == null) e.progress = 0;
     if (changes.progress != null && changes.status == null) {
-      if (e.episodes && e.progress >= e.episodes) { e.progress = e.episodes; e.status = "COMPLETED"; }
+      if (e.episodes && e.progress >= e.episodes) {
+        // Finishing a rewatch adds one to the rewatch count.
+        if (e.status === "REPEATING") e.repeat = (e.repeat || 0) + 1;
+        e.progress = e.episodes; e.status = "COMPLETED";
+      }
       else if (e.progress > 0 && e.status === "PLANNING") e.status = "CURRENT";
       else if (e.status === "COMPLETED" && e.episodes && e.progress < e.episodes) e.status = "CURRENT";
     }
@@ -282,7 +288,7 @@
         if (del && !del.synced && del.at > r.updatedAt * 1000) { del.listId = r.id; await pushDelete(Number(mid)); continue; }
         if (local && !local.synced && local.updatedAt > r.updatedAt * 1000) { local.listId = r.id; toPush.push(local); continue; }
         data.entries[mid] = Object.assign({}, local || {}, mediaInfo(r.media), {
-          id: Number(mid), listId: r.id, status: r.status === "REPEATING" ? "CURRENT" : r.status,
+          id: Number(mid), listId: r.id, status: r.status,
           progress: r.progress || 0, score: r.score || 0, repeat: r.repeat || 0,
           updatedAt: r.updatedAt * 1000, synced: true,
         });
@@ -344,9 +350,10 @@
       return { mal: Number(t("series_animedb_id")), status: map[t("my_status")] || "PLANNING",
                progress: Number(t("my_watched_episodes")) || 0, score: Number(t("my_score")) || 0,
                repeat: Number(t("my_times_watched")) || 0, title: t("series_title"),
+               rewatching: t("my_rewatching") === "1", rewatchEp: Number(t("my_rewatching_ep")) || 0,
                episodes: Number(t("series_episodes")) || null,
                type: ({ TV: "TV", Movie: "MOVIE", OVA: "OVA", ONA: "ONA", Special: "SPECIAL", "TV Special": "SPECIAL", Music: "MUSIC" })[t("series_type")] || null };
-    }).filter(i => i.mal);
+    }).filter(i => i.mal).map(i => i.rewatching ? Object.assign(i, { status: "REPEATING", progress: i.rewatchEp }) : i);
     let done = 0, matched = 0;
     const unmatched = [], seen = {}, merged = [];
     let changed = 0;
