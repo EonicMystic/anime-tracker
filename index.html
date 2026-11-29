@@ -150,7 +150,7 @@ footer{font-size:12.5px;color:var(--muted)}
 </div>
 
 <!-- Change the version below whenever core.js changes, so browsers fetch the new copy. -->
-<script src="core.js?v=2026-11-29c"></script>
+<script src="core.js?v=2026-11-29d"></script>
 <script>
 const T = window.Tracker;
 const $ = id => document.getElementById(id);
@@ -394,7 +394,7 @@ function renderBackup() {
       if (r.unmatched.length) html += `<p style="margin:8px 0 4px">${r.unmatched.length} couldn't be found on AniList by their MyAnimeList ID, so ${r.unmatched.length === 1 ? "it was" : "they were"} added as <b>custom entries</b> (marked Custom in your lists). ${r.unmatched.length === 1 ? "It switches" : "They switch"} to AniList automatically if AniList adds ${r.unmatched.length === 1 ? "it" : "them"}. If you find one on AniList under another name, add that and remove the custom one. Tap a title to search:</p>
         <div style="display:flex;flex-wrap:wrap;gap:6px">${r.unmatched.map(u => `<button class="btn" data-find="${esc(u.title)}">${esc(u.title)} <span style="font-weight:400;opacity:.7">(${LBL[u.status] || ""})</span></button>`).join("")}</div>`;
       lastReport = `<div class="msg" style="margin-top:12px">${html}</div>`;
-      say(`Imported ${r.added + r.unmatched.length} shows from MyAnimeList.${r.unmatched.length ? ` ${r.unmatched.length} weren't on AniList and were added as custom entries; see Import & export.` : ""}`);
+      say(`Imported ${r.added + r.unmatched.length} shows from MyAnimeList.${r.changed != null ? ` ${r.changed} ${r.changed === 1 ? "was" : "were"} new or changed${T.auth() && r.changed ? " and will upload to AniList" : ""}.` : ""}${r.unmatched.length ? ` ${r.unmatched.length} weren't on AniList and were added as custom entries; see Import & export.` : ""}`);
       renderBackup();
 
       if (T.auth()) await doSync();
