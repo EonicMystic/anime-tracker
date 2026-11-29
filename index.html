@@ -108,6 +108,21 @@ button:focus-visible,select:focus-visible,input:focus-visible,a:focus-visible{ou
 .form input,.form select{border:1px solid var(--line);background:var(--surface);border-radius:10px;padding:8px 10px;font-size:14px;color:var(--ink);min-width:0}
 .form .wide{grid-column:1/-1}
 .tag{font-family:var(--mono);font-size:11px;text-transform:uppercase;letter-spacing:.05em;border:1px solid var(--line);color:var(--muted);padding:0 6px;border-radius:4px}
+.panelbox{background:var(--surface);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.panelbox h2{margin:0;display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;padding:12px 16px;border-bottom:1px solid var(--line);font-family:var(--display);font-weight:600;font-size:18px}
+.panelbox h2 small{font-family:var(--mono);font-size:12px;color:var(--muted);font-weight:500}
+.un{display:grid;grid-template-columns:32px minmax(0,1fr) auto;gap:10px;align-items:center;padding:9px 16px;border-top:1px solid var(--line)}
+.panelbox h2 + .un{border-top:0}
+.un img,.un .ph{width:32px;height:45px;border-radius:4px;object-fit:cover;background:var(--snow)}
+.un .nm{font-weight:600;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.un .wh{font-size:12.5px;color:var(--muted)}
+.cd{font-family:var(--mono);font-size:12.5px;font-variant-numeric:tabular-nums;color:var(--accent);white-space:nowrap}
+.cd.out{color:var(--good)}
+.un .acts{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.un .acts .btn{padding:4px 10px;font-size:12.5px}
+.more{display:block;width:100%;border:0;border-top:1px solid var(--line);background:none;color:var(--accent);font:600 13px var(--body);padding:10px;cursor:pointer}
+.nx{color:var(--ink)}
+#panels{display:grid;gap:14px}
 footer{font-size:12.5px;color:var(--muted)}
 @media (max-width:480px){.bar{grid-template-columns:70px minmax(0,1fr) 34px}}
 </style>
@@ -145,6 +160,7 @@ footer{font-size:12.5px;color:var(--muted)}
   </div>
 
   <nav class="tabs" id="tabs" aria-label="Lists"></nav>
+  <div id="panels"></div>
   <div class="toolbar" id="toolbar"></div>
   <main id="out"></main>
 
@@ -152,7 +168,7 @@ footer{font-size:12.5px;color:var(--muted)}
 </div>
 
 <!-- Change the version below whenever core.js changes, so browsers fetch the new copy. -->
-<script src="core.js?v=2026-11-29e"></script>
+<script src="core.js?v=2026-11-29f"></script>
 <script>
 const T = window.Tracker;
 const $ = id => document.getElementById(id);
@@ -224,7 +240,7 @@ function addSelect(m) {
     ${T.STATUSES.map(s => `<option value="${s}">${T.LABELS[s]}</option>`).join("")}${e ? `<option value="REMOVE">Remove from my list</option>` : ""}</select>`;
 }
 function resultRow(m) {
-  return `<div class="row">${m.cover ? `<img src="${esc(m.cover)}" alt="" loading="lazy">` : `<div class="ph"></div>`}
+  return `<div class="row">${m.cover ? `<img src="${esc(m.cover)}" alt="" loading="lazy" onerror="this.removeAttribute('src');this.onerror=null">` : `<div class="ph"></div>`}
     <div><div class="t"><a href="${esc(m.url)}" target="_blank" rel="noopener">${esc(m.title)}</a></div>
     <div class="meta">${metaBits(m)}</div><div class="ctrls">${addSelect(m)}</div></div></div>`;
 }
@@ -256,6 +272,67 @@ $("customForm").onsubmit = async ev => {
   if (malId) T.linkCustom().then(n => { if (n) say(`AniList already has "${esc(title)}", so it was added as a normal entry instead.`); }).catch(() => {});
 };
 
+/* ---------- up next and sequels ---------- */
+// This season's US release times come from the anime schedule site (same origin).
+let sched = null;           // Map: tracker id -> schedule show
+let sequels = null, upAll = false, seqAll = false;
+function nextFor(e) { return sched && T.nextRelease ? T.nextRelease(sched.get(e.id)) : null; }
+async function loadSched() {
+  if (!T.loadSchedule) return;
+  try {
+    const season = await T.loadSchedule(); if (!season) return;
+    sched = new Map();
+    season.shows.forEach(s => { if (s.id > 0) sched.set(s.id, s); else if (s.malId) sched.set(-s.malId, s); });
+    sched.label = season.label;
+    render();
+  } catch (e) { /* schedule not reachable: countdowns just don't show */ }
+}
+async function loadSequels(force) {
+  if (!T.findSequels || !T.entries().length) return;
+  try { sequels = await T.findSequels(force); render(); } catch (e) { /* try again next visit */ }
+}
+function renderPanels(k) {
+  const box = $("panels");
+  if (!["all", "watching", "rewatching", "watchlist"].includes(k)) { box.innerHTML = ""; return; }
+  let h = "";
+  const now = Date.now();
+  if (sched) {
+    const items = T.entries().filter(e => ["CURRENT", "REPEATING", "PLANNING"].includes(e.status)).map(e => ({ e, n: nextFor(e) })).filter(x => x.n).sort((a, b) => a.n.at - b.n.at);
+    if (items.length) {
+      const shown = upAll ? items : items.slice(0, 5);
+      h += `<section class="panelbox"><h2>Up next<small>${esc(sched.label)} · US times in CST</small></h2>${shown.map(({ e, n }) => `<div class="un">${e.cover ? `<img src="${esc(e.cover)}" alt="" loading="lazy" onerror="this.removeAttribute('src');this.onerror=null">` : `<div class="ph"></div>`}
+        <div style="min-width:0"><div class="nm">${esc(e.title)}</div><div class="wh">${n.ep ? `Ep ${n.ep} · ` : ""}${n.est ? "≈ " : ""}${T.whenText(n.at, now)}${e.status === "PLANNING" ? " · Watchlist" : ""}</div></div>
+        <span class="cd ${n.at <= now ? "out" : ""}" data-at="${n.at}">${T.countdown(n.at, now)}</span></div>`).join("")}${items.length > 5 ? `<button class="more" data-more="up">${upAll ? "Show fewer" : `Show all ${items.length}`}</button>` : ""}</section>`;
+    }
+  }
+  if (sequels && sequels.length) {
+    const SEAS = { WINTER: "Winter", SPRING: "Spring", SUMMER: "Summer", FALL: "Fall" };
+    const shown = seqAll ? sequels : sequels.slice(0, 3);
+    h += `<section class="panelbox"><h2>New seasons<small>sequels to shows you've watched</small></h2>${shown.map(q => `<div class="un">${q.cover ? `<img src="${esc(q.cover)}" alt="" loading="lazy" onerror="this.removeAttribute('src');this.onerror=null">` : `<div class="ph"></div>`}
+      <div style="min-width:0"><div class="nm"><a href="${esc(q.url)}" target="_blank" rel="noopener" style="color:inherit;text-decoration:none">${esc(q.title)}</a></div>
+      <div class="wh">${q.status === "RELEASING" ? "Airing now" : q.season ? `${SEAS[q.season]} ${q.seasonYear}` : q.start ? `Starts ${q.start.filter(Boolean).join("-")}` : "Announced"} · after ${esc(q.after)}</div></div>
+      <div class="acts"><button class="btn primary" data-seqadd="${q.id}">+ Watchlist</button><button class="btn" data-seqhide="${q.id}">Dismiss</button></div></div>`).join("")}${sequels.length > 3 ? `<button class="more" data-more="seq">${seqAll ? "Show fewer" : `Show all ${sequels.length}`}</button>` : ""}</section>`;
+  }
+  box.innerHTML = h;
+}
+$("panels").addEventListener("click", async ev => {
+  const more = ev.target.closest("[data-more]");
+  if (more) { if (more.dataset.more === "up") upAll = !upAll; else seqAll = !seqAll; renderPanels(view()[0]); return; }
+  const add = ev.target.closest("[data-seqadd]");
+  if (add) {
+    const q = sequels.find(x => x.id === Number(add.dataset.seqadd)); if (!q) return;
+    sequels = sequels.filter(x => x.id !== q.id);
+    await T.set(q.id, { status: "PLANNING" }, { title: q.title, cover: q.cover, url: q.url, format: q.format, episodes: q.episodes, season: q.season, seasonYear: q.seasonYear });
+    T.refreshMedia([q.id]).catch(() => {});
+    say(`Added "${esc(q.title)}" to your Watchlist.`);
+    return;
+  }
+  const hide = ev.target.closest("[data-seqhide]");
+  if (hide) { const id = Number(hide.dataset.seqhide); sequels = sequels.filter(x => x.id !== id); T.dismissSequel(id); }
+});
+// Keep countdowns ticking without redrawing.
+setInterval(() => document.querySelectorAll(".cd[data-at]").forEach(el => { const at = Number(el.dataset.at); el.textContent = T.countdown(at); el.classList.toggle("out", at <= Date.now()); }), 30000);
+
 /* ---------- lists ---------- */
 function view() { const h = location.hash.slice(1); return VIEWS.find(v => v[0] === h) || VIEWS[1]; }
 function renderTabs() {
@@ -273,7 +350,7 @@ function renderToolbar(status) {
   const opt = (v, l, cur) => `<option value="${esc(v)}" ${String(cur) === String(v) ? "selected" : ""}>${esc(l)}</option>`;
   $("toolbar").innerHTML = `
     <input id="f-text" type="search" placeholder="Find in this list" value="${esc(filt.text)}" aria-label="Find in this list">
-    <select id="f-sort" aria-label="Sort">${[["updated", "Recently updated"], ["title", "Title"], ["score", "Score"], ["progress", "Progress"], ["year", "Year"], ["new", "New episodes first"]].map(([v, l]) => opt(v, "Sort: " + l, filt.sort)).join("")}</select>
+    <select id="f-sort" aria-label="Sort">${[["updated", "Recently updated"], ["title", "Title"], ["score", "Score"], ["progress", "Progress"], ["year", "Year"], ["new", "New episodes first"], ["next", "Next episode soonest"]].map(([v, l]) => opt(v, "Sort: " + l, filt.sort)).join("")}</select>
     <select id="f-format" aria-label="Format">${opt("", "All formats", filt.format)}${formats.map(f => opt(f, FORMAT[f] || f, filt.format)).join("")}</select>
     <select id="f-year" aria-label="Year">${opt("", "All years", filt.year)}${years.map(y => opt(y, y, filt.year)).join("")}</select>
     <select id="f-genre" aria-label="Genre">${opt("", "All genres", filt.genre)}${genres.map(g => opt(g, g, filt.genre)).join("")}</select>`;
@@ -286,7 +363,8 @@ function sorted(list) {
   const by = { updated: (a, b) => b.updatedAt - a.updatedAt, title: (a, b) => t(a).localeCompare(t(b)),
     score: (a, b) => (b.score || 0) - (a.score || 0) || t(a).localeCompare(t(b)),
     progress: (a, b) => (b.progress || 0) - (a.progress || 0), year: (a, b) => (b.seasonYear || 0) - (a.seasonYear || 0) || t(a).localeCompare(t(b)),
-    new: (a, b) => T.behind(b) - T.behind(a) || b.updatedAt - a.updatedAt };
+    new: (a, b) => T.behind(b) - T.behind(a) || b.updatedAt - a.updatedAt,
+    next: (a, b) => { const x = nextFor(a), y = nextFor(b); return (x ? x.at : Infinity) - (y ? y.at : Infinity) || t(a).localeCompare(t(b)); } };
   return list.sort(by[filt.sort] || by.updated);
 }
 // Dropdown for "watched through episode N": 0 up to the episode count, or past what's out
@@ -300,10 +378,12 @@ function epSelect(e) {
 }
 function entryRow(e) {
   const nb = T.behind(e);
+  const nx = ["CURRENT", "REPEATING", "PLANNING"].includes(e.status) ? nextFor(e) : null;
   const total = e.episodes || "?";
-  return `<div class="row" data-id="${e.id}">${e.cover ? `<img src="${esc(e.cover)}" alt="" loading="lazy">` : `<div class="ph"></div>`}
+  return `<div class="row" data-id="${e.id}">${e.cover ? `<img src="${esc(e.cover)}" alt="" loading="lazy" onerror="this.removeAttribute('src');this.onerror=null">` : `<div class="ph"></div>`}
   <div><div class="t">${e.url || e.id > 0 ? `<a href="${esc(e.url || `https://anilist.co/anime/${e.id}`)}" target="_blank" rel="noopener">${esc(e.title)}</a>` : esc(e.title)}</div>
     <div class="meta">${T.isCustom && T.isCustom(e) ? `<span class="tag" title="Not on AniList; saved in this browser only">Custom</span>` : ""}${metaBits(e)}${nb ? `<span class="new">${nb} new episode${nb === 1 ? "" : "s"}</span>` : ""}${e.synced === false && T.auth() ? `<span>Waiting to sync</span>` : ""}</div>
+    ${nx ? `<div class="meta nx">Next: ${nx.ep ? `Ep ${nx.ep} · ` : ""}${nx.est ? "≈ " : ""}${T.whenText(nx.at)} · <span class="cd ${nx.at <= Date.now() ? "out" : ""}" data-at="${nx.at}">${T.countdown(nx.at)}</span></div>` : ""}
     <div class="ctrls">
       <span class="prog"><button data-act="minus" aria-label="One episode fewer" ${!e.progress ? "disabled" : ""}>−</button>${epSelect(e)}<span class="of">/ ${total}</span><button data-act="plus" aria-label="Mark next episode watched" ${e.episodes && e.progress >= e.episodes ? "disabled" : ""}>+</button></span>
       <select data-act="status" aria-label="List">${T.STATUSES.map(s => `<option value="${s}" ${s === e.status ? "selected" : ""}>${T.LABELS[s]}</option>`).join("")}</select>
@@ -420,6 +500,7 @@ function renderBackup() {
 function render() {
   renderAccount(); renderTabs();
   const [k, status] = view();
+  renderPanels(k);
   if (k === "stats") renderStats(); else if (k === "backup") renderBackup(); else renderList(status);
 }
 T.onChange(() => { if (document.activeElement && document.activeElement.id === "f-text") { renderAccount(); renderTabs(); renderList(view()[1], false); } else render(); });
@@ -434,6 +515,8 @@ async function start() {
   render();
   if (T.auth()) { try { const r = await T.sync(); if (r.pushed || r.pulled) say(`Synced with AniList.${r.pushed ? ` Uploaded ${r.pushed} show${r.pushed === 1 ? "" : "s"} from this browser.` : ""}`); else say(""); } catch (e) { say(esc(e.message), true); } }
   // Refresh episode counts and airing info for shows still airing or not out yet.
+  loadSched();
+  setTimeout(() => loadSequels(false), 1500);
   if (T.linkCustom) T.linkCustom().then(n => { if (n) say(n === 1 ? "AniList now has 1 of your custom shows, so it was switched to a normal AniList entry." : `AniList now has ${n} of your custom shows, so they were switched to normal AniList entries.`); }).catch(() => {});
   const live = T.entries().filter(e => e.id > 0 && e.airStatus !== "FINISHED" && e.status !== "DROPPED").map(e => e.id);
   if (live.length) T.refreshMedia(live).catch(() => {});
