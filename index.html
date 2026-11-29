@@ -314,12 +314,19 @@ function renderStats() {
 }
 
 /* ---------- import & export ---------- */
+// Tapping a show in the import report searches for it.
+document.addEventListener("click", ev => {
+  const b = ev.target.closest("[data-find]"); if (!b) return;
+  $("q").value = b.dataset.find; $("q").dispatchEvent(new Event("input"));
+  $("q").scrollIntoView({ behavior: "smooth", block: "start" });
+});
+let lastReport = "";  // the latest MyAnimeList import report, kept until the page is reloaded
 function renderBackup() {
   $("toolbar").innerHTML = "";
   $("out").innerHTML = `<div class="backup">
     <div class="panel"><h2>Back up your list</h2><p>Saves every show, status, progress, score and rewatch count as a file you can keep or import later.</p><button class="btn primary" id="exp">Download backup</button></div>
     <div class="panel"><h2>Restore a backup</h2><p>Adds the shows from an Anime Tracker backup file. Shows already in your list are replaced by the backup's version.</p><input type="file" id="impJson" accept=".json,application/json"></div>
-    <div class="panel"><h2>Import from MyAnimeList</h2><p>On MyAnimeList, go to your profile's <b>Export</b> page, export your anime list, unzip the download, and choose the .xml file here. Shows are matched by their MyAnimeList ID.</p><input type="file" id="impMal" accept=".xml,text/xml"></div>
+    <div class="panel"><h2>Import from MyAnimeList</h2><p>On MyAnimeList, go to your profile's <b>Export</b> page, export your anime list, unzip the download, and choose the .xml file here. Shows are matched by their MyAnimeList ID.</p><input type="file" id="impMal" accept=".xml,text/xml"><div id="impReport">${lastReport}</div></div>
     ${T.auth() ? `<p class="sub" style="margin:0;font-size:12.5px">You're logged in, so imported shows are uploaded to your AniList list too.</p>` : ""}
   </div>`;
   $("exp").onclick = () => {
@@ -343,8 +350,10 @@ function renderBackup() {
       if (r.merged.length) html += `<p style="margin:8px 0 0">${r.merged.length} entr${r.merged.length === 1 ? "y was" : "ies were"} combined because AniList lists ${r.merged.length === 1 ? "it" : "them"} as part of another show: ${r.merged.map(x => `${esc(x.title)} → ${esc(x.into)}`).join("; ")}.</p>`;
       if (r.unmatched.length) html += `<p style="margin:8px 0 4px">${r.unmatched.length} couldn't be found on AniList by their MyAnimeList ID. Tap one to search for it and add it by hand:</p>
         <div style="display:flex;flex-wrap:wrap;gap:6px">${r.unmatched.map(u => `<button class="btn" data-find="${esc(u.title)}">${esc(u.title)} <span style="font-weight:400;opacity:.7">(${LBL[u.status] || ""})</span></button>`).join("")}</div>`;
-      say(html);
-      $("msg").querySelectorAll("[data-find]").forEach(b => b.onclick = () => { $("q").value = b.dataset.find; $("q").dispatchEvent(new Event("input")); $("q").scrollIntoView({ behavior: "smooth", block: "start" }); });
+      lastReport = `<div class="msg" style="margin-top:12px">${html}</div>`;
+      say(`Imported ${r.added} shows from MyAnimeList.${r.unmatched.length ? ` ${r.unmatched.length} couldn't be found; they're listed in Import & export.` : ""}`);
+      renderBackup();
+
       if (T.auth()) await doSync();
     } catch (e) { say(esc(e.message || "That file couldn't be read."), true); }
   };
