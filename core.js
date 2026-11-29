@@ -452,37 +452,67 @@
     return `${days[d.getUTCDay()]}${at - now >= 7 * 86400e3 ? `, ${mons[d.getUTCMonth()]} ${d.getUTCDate()}` : ""} ${t}`;
   }
 
-  /* ---------- sequels ----------
-   * New seasons (airing or announced) of shows you've watched that aren't in your list yet. */
-  const SEQ_KEY = "tracker:sequels", SEQ_DISMISS = "tracker:sequels:dismissed";
-  async function findSequels(force) {
-    const cached = store.get(SEQ_KEY, null);
-    if (!force && cached && Date.now() - cached.at < 24 * 3600e3) return filterSeq(cached.items);
-    const ids = entries().filter(e => e.id > 0 && ["COMPLETED", "CURRENT", "REPEATING", "PAUSED"].includes(e.status)).map(e => e.id);
-    const found = {};
+  /* ---------- related anime ----------
+   * Sequels, spin-offs and side stories of every show in your lists that aren't in your lists yet.
+   * Checked in batches of 25 and cached for a day; shows added since the last check are looked up on their own. */
+  const REL_KEY = "tracker:related", SEQ_DISMISS = "tracker:sequels:dismissed";
+  const REL_TYPES = ["SEQUEL", "SPIN_OFF", "SIDE_STORY"];
+  async function fetchRelations(ids, found) {
     for (let i = 0; i < ids.length; i += 25) {
       const d = await gql(`query ($ids: [Int]) { Page(perPage: 25) { media(id_in: $ids, type: ANIME) { id title { english romaji }
-        relations { edges { relationType(version: 2) node { id type format status episodes season seasonYear startDate { year month day }
+        relations { edges { relationType(version: 2) node { id idMal type format status episodes duration season seasonYear startDate { year month day }
         title { english romaji } coverImage { medium } siteUrl } } } } } }`, { ids: ids.slice(i, i + 25) });
       d.Page.media.forEach(m => (m.relations.edges || []).forEach(ed => {
         const n = ed.node;
-        if (ed.relationType !== "SEQUEL" || n.type !== "ANIME" || !["RELEASING", "NOT_YET_RELEASED"].includes(n.status)) return;
-        found[n.id] = { id: n.id, title: (n.title.english || n.title.romaji), cover: n.coverImage && n.coverImage.medium, url: n.siteUrl,
-          format: n.format, status: n.status, episodes: n.episodes, season: n.season, seasonYear: n.seasonYear,
-          start: n.startDate && n.startDate.year ? [n.startDate.year, n.startDate.month, n.startDate.day] : null,
-          after: (m.title.english || m.title.romaji) };
+        if (!REL_TYPES.includes(ed.relationType) || n.type !== "ANIME") return;
+        const x = found[n.id] || (found[n.id] = { id: n.id, malId: n.idMal || null, title: (n.title.english || n.title.romaji), cover: n.coverImage && n.coverImage.medium, url: n.siteUrl,
+          format: n.format, status: n.status, episodes: n.episodes, duration: n.duration, season: n.season, seasonYear: n.seasonYear,
+          start: n.startDate && n.startDate.year ? [n.startDate.year, n.startDate.month, n.startDate.day] : null, links: [] });
+        if (!x.links.some(l => l.id === m.id)) x.links.push({ id: m.id, title: (m.title.english || m.title.romaji), rel: ed.relationType });
       }));
       if (i + 25 < ids.length) await sleep(1500);
     }
-    const items = Object.values(found);
-    store.set(SEQ_KEY, { at: Date.now(), items });
-    return filterSeq(items);
   }
-  function filterSeq(items) {
-    const dis = store.get(SEQ_DISMISS, []);
-    return items.filter(x => !data.entries[x.id] && !dis.includes(x.id));
+  let relBusy = null;
+  async function findRelated(force) {
+    if (relBusy) return relBusy;
+    relBusy = (async () => {
+      const ids = entries().filter(e => e.id > 0).map(e => e.id);
+      const cached = store.get(REL_KEY, null);
+      const fresh = cached && cached.items && Date.now() - cached.at < 24 * 3600e3;
+      let found, checked, at;
+      if (!force && fresh) {
+        found = Object.fromEntries(cached.items.map(x => [x.id, x])); checked = new Set(cached.checked || []); at = cached.at;
+        const missing = ids.filter(id => !checked.has(id));
+        if (missing.length) { await fetchRelations(missing, found); missing.forEach(id => checked.add(id)); }
+        else return filterRel(cached.items);
+      } else {
+        found = {}; checked = new Set(ids); at = Date.now();
+        await fetchRelations(ids, found);
+      }
+      const items = Object.values(found);
+      store.set(REL_KEY, { at, checked: [...checked], items });
+      return filterRel(items);
+    })();
+    try { return await relBusy; } finally { relBusy = null; }
   }
-  function dismissSequel(id) { const dis = store.get(SEQ_DISMISS, []); if (!dis.includes(id)) dis.push(id); store.set(SEQ_DISMISS, dis); listeners.forEach(fn => fn()); }
+  // Drop shows already in your lists (including as a custom entry) and links from shows you've since removed.
+  function filterRel(items) {
+    return items.map(x => ({ ...x, links: x.links.filter(l => data.entries[l.id]) }))
+      .filter(x => x.links.length && !data.entries[x.id] && !(x.malId && data.entries[-x.malId]));
+  }
+  // The strongest relation wins for labels: a sequel to one show and a side story of another counts as a sequel.
+  function relOf(x) { return REL_TYPES.find(t => x.links.some(l => l.rel === t)); }
+  // New seasons panel: airing or announced sequels to shows you've started or finished.
+  async function findSequels(force) {
+    const dis = dismissed();
+    return (await findRelated(force)).filter(x => !dis.includes(x.id) && ["RELEASING", "NOT_YET_RELEASED"].includes(x.status) &&
+      x.links.some(l => l.rel === "SEQUEL" && ["COMPLETED", "CURRENT", "REPEATING", "PAUSED"].includes((data.entries[l.id] || {}).status)))
+      .map(x => ({ ...x, after: x.links.find(l => l.rel === "SEQUEL").title }));
+  }
+  function dismissed() { return store.get(SEQ_DISMISS, []); }
+  function dismissSequel(id) { const dis = dismissed(); if (!dis.includes(id)) dis.push(id); store.set(SEQ_DISMISS, dis); listeners.forEach(fn => fn()); }
+  function undismiss(id) { store.set(SEQ_DISMISS, dismissed().filter(x => x !== id)); listeners.forEach(fn => fn()); }
 
   /* ---------- helpers ---------- */
 
@@ -493,7 +523,7 @@
   function behind(e) { return e && e.aired != null ? Math.max(0, e.aired - (e.progress || 0)) : 0; }
 
   window.Tracker = {
-    STATUSES, LABELS, loadSchedule, nextRelease, countdown, whenText, findSequels, dismissSequel, isCustom, addCustom, linkCustom, configured, loginUrl, finishLogin, logout, auth,
+    STATUSES, LABELS, loadSchedule, nextRelease, countdown, whenText, findSequels, findRelated, relOf, dismissed, dismissSequel, undismiss, isCustom, addCustom, linkCustom, configured, loginUrl, finishLogin, logout, auth,
     entry, entries, set, remove, sync, pending, search, refreshMedia, behind,
     exportJson, importJson, importMalXml,
     onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); },
