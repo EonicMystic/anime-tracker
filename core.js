@@ -74,9 +74,16 @@
     const headers = { "Content-Type": "application/json", Accept: "application/json" };
     const a = auth();
     if (withAuth) { if (!a) throw new Error("Not logged in"); headers.Authorization = "Bearer " + a.token; }
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0; attempt < 4; attempt++) {
       const r = await fetch(API, { method: "POST", headers, body: JSON.stringify({ query, variables }) });
-      if (r.status === 429 && attempt < 2) { await new Promise(res => setTimeout(res, 2000 * (attempt + 1))); continue; }
+      if (r.status === 429) {
+        if (attempt === 3) throw new Error("AniList is limiting requests right now. Your changes are saved here; tap Sync now in a minute to finish uploading.");
+        // AniList says how long to wait (usually up to a minute).
+        const wait = (Number(r.headers.get("Retry-After")) || 60) * 1000;
+        status(`AniList asked to slow down. Waiting ${Math.round(wait / 1000)} seconds, then continuing…`);
+        await sleep(wait);
+        continue;
+      }
       const j = await r.json().catch(() => ({}));
       if (r.status === 401 || (j.errors || []).some(e => e.status === 401 || /invalid token/i.test(e.message || ""))) {
         store.del(AUTH_KEY); listeners.forEach(fn => fn());
@@ -85,6 +92,36 @@
       if (!r.ok || j.errors) throw new Error((j.errors && j.errors[0] && j.errors[0].message) || `AniList error ${r.status}`);
       return j.data;
     }
+  }
+
+  const sleep = ms => new Promise(res => setTimeout(res, ms));
+  const statusListeners = new Set();
+  function status(msg) { statusListeners.forEach(fn => { try { fn(msg); } catch (e) {} }); }
+
+  // Upload many shows: 10 per request, paced to stay under AniList's rate limit.
+  async function pushMany(list) {
+    const BATCH = 10;
+    let done = 0;
+    for (let i = 0; i < list.length; i += BATCH) {
+      const chunk = list.slice(i, i + BATCH);
+      if (list.length > BATCH) status(`Uploading to AniList… ${done} of ${list.length}`);
+      const vars = {}, defs = [], ops = [];
+      chunk.forEach((e, k) => {
+        defs.push(`$m${k}: Int, $s${k}: MediaListStatus, $p${k}: Int, $r${k}: Int, $x${k}: Int`);
+        ops.push(`e${k}: SaveMediaListEntry(mediaId: $m${k}, status: $s${k}, progress: $p${k}, scoreRaw: $r${k}, repeat: $x${k}) { id }`);
+        Object.assign(vars, { ["m" + k]: e.id, ["s" + k]: e.status, ["p" + k]: e.progress || 0, ["r" + k]: Math.round((e.score || 0) * 10), ["x" + k]: e.repeat || 0 });
+      });
+      const d = await gql(`mutation (${defs.join(", ")}) { ${ops.join(" ")} }`, vars, true);
+      chunk.forEach((e, k) => {
+        const cur = data.entries[e.id];
+        if (cur && cur.updatedAt === e.updatedAt && d["e" + k]) { cur.synced = true; cur.listId = d["e" + k].id; }
+      });
+      save();
+      done += chunk.length;
+      if (i + BATCH < list.length) await sleep(2500);
+    }
+    if (list.length > BATCH) status("");
+    return done;
   }
 
   const MEDIA = `id idMal title { english romaji } coverImage { medium large } episodes duration format season seasonYear status
@@ -196,13 +233,14 @@
           id mediaId status progress repeat updatedAt score(format: POINT_10_DECIMAL) media { ${MEDIA} } } } } }`, { u: a.userId }, true);
       const remote = {};
       d.MediaListCollection.lists.forEach(l => l.entries.forEach(r => { remote[r.mediaId] = r; }));
-      let pulled = 0, pushed = 0;
+      let pulled = 0;
+      const toPush = [];
       // Remote shows: take AniList's version unless this browser changed it more recently.
       for (const [mid, r] of Object.entries(remote)) {
         const local = data.entries[mid];
         const del = data.deleted[mid];
         if (del && !del.synced && del.at > r.updatedAt * 1000) { del.listId = r.id; await pushDelete(Number(mid)); continue; }
-        if (local && !local.synced && local.updatedAt > r.updatedAt * 1000) { local.listId = r.id; await pushEntry(local); pushed++; continue; }
+        if (local && !local.synced && local.updatedAt > r.updatedAt * 1000) { local.listId = r.id; toPush.push(local); continue; }
         data.entries[mid] = Object.assign({}, local || {}, mediaInfo(r.media), {
           id: Number(mid), listId: r.id, status: r.status === "REPEATING" ? "CURRENT" : r.status,
           progress: r.progress || 0, score: r.score || 0, repeat: r.repeat || 0,
@@ -214,11 +252,12 @@
       // Shows only in this browser: upload the ones added or changed here; drop ones removed on AniList.
       for (const [mid, e] of Object.entries(data.entries)) {
         if (remote[mid]) continue;
-        if (!e.synced) { await pushEntry(e); pushed++; }
+        if (!e.synced) toPush.push(e);
         else delete data.entries[mid];  // was synced before, so it was removed on AniList
       }
       for (const mid of Object.keys(data.deleted)) if (!remote[mid]) delete data.deleted[mid];
       save();
+      const pushed = toPush.length ? await pushMany(toPush) : 0;
       return { pulled, pushed };
     })();
     try { return await syncing; } finally { syncing = null; }
@@ -255,13 +294,17 @@
                repeat: Number(t("my_times_watched")) || 0, title: t("series_title") };
     }).filter(i => i.mal);
     let done = 0, matched = 0;
+    const unmatched = [], seen = {}, merged = [];
     for (let i = 0; i < items.length; i += 50) {
       const chunk = items.slice(i, i + 50);
       const d = await gql(`query ($ids: [Int]) { Page(perPage: 50) { media(idMal_in: $ids, type: ANIME) { ${MEDIA} } } }`, { ids: chunk.map(c => c.mal) });
       const byMal = {}; d.Page.media.forEach(m => { byMal[m.idMal] = m; });
       chunk.forEach(c => {
         const m = byMal[c.mal];
-        if (m) {
+        if (!m) { unmatched.push({ title: c.title, mal: c.mal, status: c.status }); return; }
+        if (seen[m.id]) merged.push({ title: c.title, into: seen[m.id] });
+        seen[m.id] = (m.title && (m.title.english || m.title.romaji)) || c.title;
+        {
           data.entries[m.id] = Object.assign({ id: m.id }, mediaInfo(m), { status: c.status, progress: c.progress, score: c.score, repeat: c.repeat, updatedAt: Date.now(), synced: false });
           matched++;
         }
@@ -270,7 +313,7 @@
       if (onProgress) onProgress(done, items.length);
     }
     save();
-    return { total: items.length, matched };
+    return { total: items.length, matched, added: Object.keys(seen).length, unmatched, merged };
   }
 
   /* ---------- helpers ---------- */
@@ -287,5 +330,6 @@
     exportJson, importJson, importMalXml,
     onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); },
     onError(fn) { errorListeners.add(fn); return () => errorListeners.delete(fn); },
+    onStatus(fn) { statusListeners.add(fn); return () => statusListeners.delete(fn); },
   };
 })();
