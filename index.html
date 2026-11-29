@@ -144,6 +144,7 @@ let confirmId = null;
 
 function say(html, err) { const m = $("msg"); m.innerHTML = html; m.className = "msg" + (err ? " err" : ""); m.hidden = !html; }
 T.onError(e => say(esc(e.message || e), true));
+T.onStatus(m => { if (m) say(esc(m)); });
 
 /* ---------- account bar ---------- */
 function renderAccount() {
@@ -336,7 +337,13 @@ function renderBackup() {
     const f = ev.target.files[0]; if (!f) return;
     try {
       const r = await T.importMalXml(await read(f), (d, t) => say(`Importing from MyAnimeList… ${d} of ${t}`));
-      say(`Imported ${r.matched} of ${r.total} shows from MyAnimeList.${r.total > r.matched ? ` ${r.total - r.matched} couldn't be matched on AniList.` : ""}`);
+      const LBL = { CURRENT: "Watching", COMPLETED: "Completed", PAUSED: "On-Hold", DROPPED: "Dropped", PLANNING: "Plan to Watch" };
+      let html = `<b>Imported ${r.added} show${r.added === 1 ? "" : "s"} from ${r.total} MyAnimeList entries.</b>`;
+      if (r.merged.length) html += `<p style="margin:8px 0 0">${r.merged.length} entr${r.merged.length === 1 ? "y was" : "ies were"} combined because AniList lists ${r.merged.length === 1 ? "it" : "them"} as part of another show: ${r.merged.map(x => `${esc(x.title)} → ${esc(x.into)}`).join("; ")}.</p>`;
+      if (r.unmatched.length) html += `<p style="margin:8px 0 4px">${r.unmatched.length} couldn't be found on AniList by their MyAnimeList ID. Tap one to search for it and add it by hand:</p>
+        <div style="display:flex;flex-wrap:wrap;gap:6px">${r.unmatched.map(u => `<button class="btn" data-find="${esc(u.title)}">${esc(u.title)} <span style="font-weight:400;opacity:.7">(${LBL[u.status] || ""})</span></button>`).join("")}</div>`;
+      say(html);
+      $("msg").querySelectorAll("[data-find]").forEach(b => b.onclick = () => { $("q").value = b.dataset.find; $("q").dispatchEvent(new Event("input")); $("q").scrollIntoView({ behavior: "smooth", block: "start" }); });
       if (T.auth()) await doSync();
     } catch (e) { say(esc(e.message || "That file couldn't be read."), true); }
   };
