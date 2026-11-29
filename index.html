@@ -108,6 +108,8 @@ button:focus-visible,select:focus-visible,input:focus-visible,a:focus-visible{ou
 .form input,.form select{border:1px solid var(--line);background:var(--surface);border-radius:10px;padding:8px 10px;font-size:14px;color:var(--ink);min-width:0}
 .form .wide{grid-column:1/-1}
 .tag{font-family:var(--mono);font-size:11px;text-transform:uppercase;letter-spacing:.05em;border:1px solid var(--line);color:var(--muted);padding:0 6px;border-radius:4px}
+.tag.seq{color:var(--accent);border-color:currentColor}
+.chk{font-size:13px;color:var(--muted);display:inline-flex;align-items:center;gap:5px}
 .panelbox{background:var(--surface);border:1px solid var(--line);border-radius:12px;overflow:hidden}
 .panelbox h2{margin:0;display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;padding:12px 16px;border-bottom:1px solid var(--line);font-family:var(--display);font-weight:600;font-size:18px}
 .panelbox h2 small{font-family:var(--mono);font-size:12px;color:var(--muted);font-weight:500}
@@ -168,13 +170,13 @@ footer{font-size:12.5px;color:var(--muted)}
 </div>
 
 <!-- Change the version below whenever core.js changes, so browsers fetch the new copy. -->
-<script src="core.js?v=2026-11-29f"></script>
+<script src="core.js?v=2026-11-29g"></script>
 <script>
 const T = window.Tracker;
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const VIEWS = [["all", "ALL", "All"], ["watching", "CURRENT", "Watching"], ["rewatching", "REPEATING", "Rewatching"], ["watchlist", "PLANNING", "Watchlist"], ["completed", "COMPLETED", "Completed"],
-               ["paused", "PAUSED", "Paused"], ["dropped", "DROPPED", "Dropped"], ["stats", null, "Stats"], ["backup", null, "Import & export"]];
+               ["paused", "PAUSED", "Paused"], ["dropped", "DROPPED", "Dropped"], ["related", null, "Related"], ["stats", null, "Stats"], ["backup", null, "Import & export"]];
 const FORMAT = { TV: "TV", TV_SHORT: "TV short", MOVIE: "Movie", SPECIAL: "Special", OVA: "OVA", ONA: "ONA", MUSIC: "Music" };
 const cap = s => s ? s[0] + s.slice(1).toLowerCase() : "";
 const prefs = { get(k, d) { try { const v = localStorage.getItem("tracker:pref:" + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
@@ -275,7 +277,7 @@ $("customForm").onsubmit = async ev => {
 /* ---------- up next and sequels ---------- */
 // This season's US release times come from the anime schedule site (same origin).
 let sched = null;           // Map: tracker id -> schedule show
-let sequels = null, upAll = false, seqAll = false;
+let sequels = null, related = null, relErr = "", upAll = false, seqAll = false;
 function nextFor(e) { return sched && T.nextRelease ? T.nextRelease(sched.get(e.id)) : null; }
 async function loadSched() {
   if (!T.loadSchedule) return;
@@ -289,7 +291,8 @@ async function loadSched() {
 }
 async function loadSequels(force) {
   if (!T.findSequels || !T.entries().length) return;
-  try { sequels = await T.findSequels(force); render(); } catch (e) { /* try again next visit */ }
+  try { related = await T.findRelated(force); sequels = await T.findSequels(); relErr = ""; render(); }
+  catch (e) { relErr = e.message || "AniList couldn't be reached."; if (view()[0] === "related") render(); }
 }
 function renderPanels(k) {
   const box = $("panels");
@@ -305,6 +308,8 @@ function renderPanels(k) {
         <span class="cd ${n.at <= now ? "out" : ""}" data-at="${n.at}">${T.countdown(n.at, now)}</span></div>`).join("")}${items.length > 5 ? `<button class="more" data-more="up">${upAll ? "Show fewer" : `Show all ${items.length}`}</button>` : ""}</section>`;
     }
   }
+  // Drop sequels added or dismissed since the last check.
+  if (sequels) { const dis = T.dismissed ? T.dismissed() : []; sequels = sequels.filter(x => !T.entry(x.id) && !dis.includes(x.id)); }
   if (sequels && sequels.length) {
     const SEAS = { WINTER: "Winter", SPRING: "Spring", SUMMER: "Summer", FALL: "Fall" };
     const shown = seqAll ? sequels : sequels.slice(0, 3);
@@ -338,7 +343,9 @@ function view() { const h = location.hash.slice(1); return VIEWS.find(v => v[0] 
 function renderTabs() {
   const cur = view()[0];
   const counts = { ALL: T.entries().length }; T.entries().forEach(e => counts[e.status] = (counts[e.status] || 0) + 1);
-  $("tabs").innerHTML = VIEWS.map(([k, s, l]) => `<a href="#${k}" ${k === cur ? 'aria-current="page"' : ""}>${l}${s ? `<span class="n">${counts[s] || 0}</span>` : ""}</a>`).join("");
+  if (related) counts.RELATED = relVisible().length;
+  $("tabs").innerHTML = VIEWS.map(([k, s, l]) => { const n = s ? counts[s] || 0 : k === "related" && related ? counts.RELATED : null;
+    return `<a href="#${k}" ${k === cur ? 'aria-current="page"' : ""}>${l}${n != null ? `<span class="n">${n}</span>` : ""}</a>`; }).join("");
 }
 function renderToolbar(status) {
   if (!status) { $("toolbar").innerHTML = ""; return; }
@@ -496,12 +503,107 @@ function renderBackup() {
   };
 }
 
+/* ---------- related: sequels, spin-offs and side stories of shows in your lists ---------- */
+const REL = { SEQUEL: "Sequel", SPIN_OFF: "Spin-off", SIDE_STORY: "Side story" };
+let rf = prefs.get("related", { type: "", when: "", sort: "new", text: "", hidden: false });
+let relBusy = false;
+// Shows not in your lists right now (the list can change after the last AniList check).
+function relVisible(withHidden) {
+  const dis = T.dismissed();
+  return (related || []).map(x => ({ ...x, links: x.links.filter(l => T.entry(l.id)) }))
+    .filter(x => x.links.length && !T.entry(x.id) && !(x.malId && T.entry(-x.malId)) && (withHidden || !dis.includes(x.id)));
+}
+function relWhen(x) {
+  if (x.status === "RELEASING") return "Airing now";
+  if (x.status === "NOT_YET_RELEASED") {
+    const SEAS = { WINTER: "Winter", SPRING: "Spring", SUMMER: "Summer", FALL: "Fall" };
+    if (x.start && x.start[1] && x.start[2]) return "Starts " + new Date(Date.UTC(x.start[0], x.start[1] - 1, x.start[2])).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+    return x.season && x.seasonYear ? `Coming ${SEAS[x.season]} ${x.seasonYear}` : x.seasonYear ? `Coming ${x.seasonYear}` : "Announced";
+  }
+  if (x.status === "CANCELLED") return "Cancelled";
+  if (x.status === "HIATUS") return "On hiatus";
+  return x.seasonYear || (x.start && x.start[0]) || "";
+}
+const relKey = x => x.start ? x.start[0] * 1e4 + (x.start[1] || 0) * 100 + (x.start[2] || 0) : (x.seasonYear || 0) * 1e4;
+async function checkRelated(force) {
+  if (relBusy) return; relBusy = true; relErr = ""; render();
+  try { related = await T.findRelated(force); sequels = await T.findSequels(); }
+  catch (e) { relErr = e.message || "AniList couldn't be reached."; }
+  relBusy = false; render();
+}
+function renderRelated() {
+  const opt = (v, l, cur) => `<option value="${esc(v)}" ${String(cur) === String(v) ? "selected" : ""}>${esc(l)}</option>`;
+  const hiddenN = related ? relVisible(true).length - relVisible().length : 0;
+  $("toolbar").innerHTML = `
+    <input id="r-text" type="search" placeholder="Find a show or the show it's from" value="${esc(rf.text)}" aria-label="Find">
+    <select id="r-type" aria-label="Relation">${opt("", "Sequels, spin-offs & side stories", rf.type)}${Object.entries(REL).map(([k, l]) => opt(k, l === "Side story" ? "Side stories" : l + "s", rf.type)).join("")}</select>
+    <select id="r-when" aria-label="Status">${opt("", "Any status", rf.when)}${opt("FINISHED", "Already out", rf.when)}${opt("RELEASING", "Airing now", rf.when)}${opt("NOT_YET_RELEASED", "Coming soon", rf.when)}</select>
+    <select id="r-sort" aria-label="Sort">${[["new", "Newest first"], ["old", "Oldest first"], ["title", "Title"], ["from", "By your show"]].map(([v, l]) => opt(v, "Sort: " + l, rf.sort)).join("")}</select>
+    ${hiddenN ? `<label class="chk"><input type="checkbox" id="r-hidden" ${rf.hidden ? "checked" : ""}> Show hidden (${hiddenN})</label>` : ""}
+    <button class="btn" id="r-check" ${relBusy ? "disabled" : ""}>${relBusy ? "Checking…" : "Check again"}</button>`;
+  const upd = () => { rf = { type: $("r-type").value, when: $("r-when").value, sort: $("r-sort").value, text: $("r-text").value, hidden: $("r-hidden") ? $("r-hidden").checked : rf.hidden }; prefs.set("related", rf); renderRelatedList(); };
+  ["r-type", "r-when", "r-sort"].forEach(id => $(id).onchange = upd);
+  if ($("r-hidden")) $("r-hidden").onchange = upd;
+  $("r-text").oninput = upd;
+  $("r-check").onclick = () => checkRelated(true);
+  renderRelatedList();
+}
+function renderRelatedList() {
+  const box = $("out");
+  if (!T.entries().some(e => e.id > 0)) { box.innerHTML = `<div class="list"><div class="empty">Add some shows to your lists, and their sequels, spin-offs and side stories you haven't added yet will show up here.</div></div>`; return; }
+  if (!related) {
+    box.innerHTML = `<div class="list"><div class="empty">${relErr ? `Couldn't check AniList: ${esc(relErr)} <button class="linkbtn" id="r-retry">Try again</button>` : "Checking AniList for sequels, spin-offs and side stories of the shows in your lists… The first check can take a minute with a big list."}</div></div>`;
+    if ($("r-retry")) $("r-retry").onclick = () => checkRelated(false);
+    if (!relErr && !relBusy) checkRelated(false);
+    return;
+  }
+  const dis = T.dismissed(), q = (rf.text || "").toLowerCase();
+  const rel = x => T.relOf ? T.relOf(x) : x.links[0].rel;
+  let list = relVisible(rf.hidden).filter(x => (!rf.type || x.links.some(l => l.rel === rf.type))
+    && (!rf.when || (rf.when === "FINISHED" ? !["RELEASING", "NOT_YET_RELEASED"].includes(x.status) : x.status === rf.when))
+    && (!q || x.title.toLowerCase().includes(q) || x.links.some(l => (l.title || "").toLowerCase().includes(q))));
+  const t = x => x.title.toLowerCase();
+  const by = { new: (a, b) => relKey(b) - relKey(a), old: (a, b) => relKey(a) - relKey(b) || t(a).localeCompare(t(b)), title: (a, b) => t(a).localeCompare(t(b)),
+    from: (a, b) => a.links[0].title.localeCompare(b.links[0].title) || relKey(a) - relKey(b) };
+  list.sort(by[rf.sort] || by.new);
+  const total = relVisible().length;
+  if (!list.length) { box.innerHTML = `<div class="list"><div class="empty">${total ? "Nothing here matches the filters." : "You're all caught up: every sequel, spin-off and side story of the shows in your lists is already in your lists."}</div></div>`; return; }
+  const addOpts = T.STATUSES.map(st => `<option value="${st}">${esc(T.LABELS[st])}</option>`).join("");
+  box.innerHTML = `<div class="list">${list.map(x => {
+    const r = rel(x), hidden = dis.includes(x.id);
+    const from = x.links.slice(0, 2).map(l => esc(l.title)).join(", ") + (x.links.length > 2 ? ` and ${x.links.length - 2} more` : "");
+    return `<div class="row rel" data-rid="${x.id}">${x.cover ? `<img src="${esc(x.cover)}" alt="" loading="lazy" onerror="this.removeAttribute('src');this.onerror=null">` : `<div class="ph"></div>`}
+    <div style="min-width:0"><div class="t"><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title)}</a></div>
+      <div class="meta"><span class="tag ${r === "SEQUEL" ? "seq" : ""}">${REL[r]}</span>${x.format ? `<span>${esc(FORMAT[x.format] || x.format)}</span>` : ""}${x.episodes ? `<span>${x.episodes} ep${x.episodes === 1 ? "" : "s"}</span>` : ""}<span>${esc(relWhen(x))}</span></div>
+      <div class="meta">From ${from}</div>
+      <div class="ctrls"><button class="btn primary" data-radd="PLANNING">+ Watchlist</button>
+        <select data-raddto aria-label="Add to another list"><option value="">Add to…</option>${addOpts}</select>
+        <button class="rm" data-rhide>${hidden ? "Unhide" : "Hide"}</button></div></div></div>`;
+  }).join("")}</div>`;
+}
+async function addRelated(id, status) {
+  const x = (related || []).find(r => r.id === id); if (!x) return;
+  await T.set(x.id, { status }, { title: x.title, cover: x.cover, url: x.url, format: x.format, episodes: x.episodes, duration: x.duration, season: x.season, seasonYear: x.seasonYear });
+  T.refreshMedia([x.id]).catch(() => {});
+  say(`Added "${esc(x.title)}" to ${esc(T.LABELS[status])}.`);
+}
+$("out").addEventListener("click", ev => {
+  const row = ev.target.closest(".row.rel"); if (!row) return;
+  const id = Number(row.dataset.rid);
+  const add = ev.target.closest("[data-radd]"); if (add) { addRelated(id, add.dataset.radd); return; }
+  if (ev.target.closest("[data-rhide]")) { if (T.dismissed().includes(id)) T.undismiss(id); else T.dismissSequel(id); }
+});
+$("out").addEventListener("change", ev => {
+  const el = ev.target.closest("[data-raddto]"); if (!el || !el.value) return;
+  addRelated(Number(el.closest(".row.rel").dataset.rid), el.value);
+});
+
 /* ---------- page ---------- */
 function render() {
   renderAccount(); renderTabs();
   const [k, status] = view();
   renderPanels(k);
-  if (k === "stats") renderStats(); else if (k === "backup") renderBackup(); else renderList(status);
+  if (k === "stats") renderStats(); else if (k === "backup") renderBackup(); else if (k === "related") renderRelated(); else renderList(status);
 }
 T.onChange(() => { if (document.activeElement && document.activeElement.id === "f-text") { renderAccount(); renderTabs(); renderList(view()[1], false); } else render(); });
 window.addEventListener("hashchange", () => {
