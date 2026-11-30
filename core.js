@@ -607,20 +607,31 @@
     const c = malId ? store.get(FILL_KEY + malId, null) : null;
     return c && Date.now() - c.at < (c.done ? 7 : 1) * 24 * 3600e3 ? c : null;
   }
-  async function fillerFor(malId, finished) {
+  // onProgress(page, lastPage) reports how far along it is. Each request gives up after 20 seconds and is
+  // retried up to 3 times (Jikan is slow when it has to fetch a page from MyAnimeList itself).
+  async function fillerFor(malId, finished, onProgress) {
     const c = cachedFiller(malId); if (c) return c;
     const filler = [], recap = [];
-    let page = 1, total = 0;
+    let page = 1, total = 0, last = null;
     for (;;) {
-      let r, tries = 0;
-      for (;;) {
-        r = await fetch(`https://api.jikan.moe/v4/anime/${malId}/episodes?page=${page}`);
-        if (r.status !== 429 || ++tries > 4) break;
-        await sleep(1500 * tries);
+      let d = null, why = "";
+      for (let tries = 0; tries < 4 && !d; tries++) {
+        if (tries) await sleep(2000 * tries);
+        const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 20000);
+        try {
+          const r = await fetch(`https://api.jikan.moe/v4/anime/${malId}/episodes?page=${page}`, { signal: ctl.signal });
+          if (r.ok) d = await r.json();
+          else if (r.status === 404) throw new Error("MyAnimeList has no episode list for this show.");
+          else why = r.status === 429 ? "busy" : "error " + r.status;
+        } catch (e) {
+          if (e.message && e.message.startsWith("MyAnimeList")) throw e;
+          why = e.name === "AbortError" ? "timed out" : "unreachable";
+        } finally { clearTimeout(timer); }
       }
-      if (!r.ok) throw new Error(r.status === 404 ? "MyAnimeList has no episode list for this show." : "MyAnimeList's episode list couldn't be loaded right now.");
-      const d = await r.json();
+      if (!d) throw new Error(`The filler guide couldn't load (Jikan ${why} on page ${page}${last ? ` of ${last}` : ""}). Try again in a few minutes.`);
+      last = (d.pagination && d.pagination.last_visible_page) || last;
       for (const ep of d.data || []) { total = Math.max(total, ep.mal_id); if (ep.filler) filler.push(ep.mal_id); if (ep.recap) recap.push(ep.mal_id); }
+      if (onProgress) onProgress(page, last);
       if (!(d.pagination && d.pagination.has_next_page)) break;
       page++; await sleep(450);  // Jikan allows about 3 requests a second
     }
