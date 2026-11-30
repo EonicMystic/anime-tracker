@@ -535,6 +535,100 @@
     return `${days[d.getUTCDay()]}${at - now >= 7 * 86400e3 ? `, ${mons[d.getUTCMonth()]} ${d.getUTCDate()}` : ""} ${t}`;
   }
 
+  /* ---------- MyAnimeList scores ----------
+   * The anime schedule's daily update saves every show's MAL score to data/mal-scores.json ({ malId: score }).
+   * Loaded once a day and kept in memory. */
+  let malScores = null, malLoading = null;
+  async function loadMalScores() {
+    if (malScores) return true;
+    if (malLoading) return malLoading;
+    malLoading = (async () => {
+      try {
+        const r = await fetch("/anime-schedule/data/mal-scores.json", { cache: "no-cache" });
+        if (!r.ok) return false;
+        malScores = await r.json(); listeners.forEach(fn => fn());
+        return true;
+      } catch (e) { return false; } finally { malLoading = null; }
+    })();
+    return malLoading;
+  }
+  function malScore(malId) { return malScores && malId ? malScores[String(malId)] || null : null; }
+
+  /* ---------- recommendations ----------
+   * AniList users' recommendations for the shows you scored highest, merged and ranked.
+   * A show recommended from several of your favorites, and by more people, ranks higher. Cached for a day. */
+  const REC_KEY = "tracker:recs", REC_HIDE = "tracker:recs:hidden";
+  let recBusy = null;
+  async function findRecs(force) {
+    if (recBusy) return recBusy;
+    recBusy = (async () => {
+      const cached = store.get(REC_KEY, null);
+      if (!force && cached && cached.items && Date.now() - cached.at < 24 * 3600e3) return filterRecs(cached.items);
+      // Your favorites: shows scored 8+, or your top 40 scored shows if fewer qualify.
+      const scored = entries().filter(e => e.id > 0 && e.score > 0).sort((a, b) => b.score - a.score);
+      let seeds = scored.filter(e => e.score >= 8);
+      if (seeds.length < 10) seeds = scored.slice(0, 40);
+      seeds = seeds.slice(0, 60);
+      const found = {};
+      for (let i = 0; i < seeds.length; i += 10) {
+        const chunk = seeds.slice(i, i + 10);
+        const d = await gql(`query ($ids: [Int]) { Page(perPage: 10) { media(id_in: $ids, type: ANIME) { id
+          recommendations(sort: RATING_DESC, perPage: 8) { nodes { rating mediaRecommendation { id idMal type title { english romaji }
+          coverImage { medium } format episodes duration season seasonYear status siteUrl genres externalLinks { site type url } } } } } } }`, { ids: chunk.map(e => e.id) });
+        d.Page.media.forEach(m => {
+          const seed = data.entries[m.id]; if (!seed) return;
+          ((m.recommendations || {}).nodes || []).forEach(n => {
+            const r = n.mediaRecommendation;
+            if (!r || r.type !== "ANIME" || !(n.rating > 0)) return;
+            const x = found[r.id] || (found[r.id] = { id: r.id, ...mediaInfo(r), weight: 0, from: [] });
+            // Higher-scored favorites and more AniList votes count for more; votes have diminishing returns.
+            x.weight += (seed.score - 5) * Math.sqrt(n.rating);
+            x.from.push({ id: seed.id, title: seed.title, score: seed.score });
+          });
+        });
+        if (i + 10 < seeds.length) await sleep(1500);
+      }
+      const items = Object.values(found).map(x => ({ ...x, from: x.from.sort((a, b) => b.score - a.score) })).sort((a, b) => b.weight - a.weight).slice(0, 150);
+      store.set(REC_KEY, { at: Date.now(), items });
+      return filterRecs(items);
+    })();
+    try { return await recBusy; } finally { recBusy = null; }
+  }
+  function recsHidden() { return store.get(REC_HIDE, []); }
+  function filterRecs(items) { return items.filter(x => !data.entries[x.id] && !(x.malId && data.entries[-x.malId])); }
+  function hideRec(id, on) { const h = recsHidden().filter(x => x !== id); if (on) h.push(id); store.set(REC_HIDE, h); listeners.forEach(fn => fn()); }
+
+  /* ---------- filler ----------
+   * MyAnimeList marks filler and recap episodes; Jikan (api.jikan.moe, a free public MAL API) serves them.
+   * Fetched only when you ask for a show, a page of 100 episodes at a time, and cached on this device:
+   * a week for finished shows, a day for ones still airing. */
+  const FILL_KEY = "tracker:filler:";
+  function cachedFiller(malId) {
+    const c = malId ? store.get(FILL_KEY + malId, null) : null;
+    return c && Date.now() - c.at < (c.done ? 7 : 1) * 24 * 3600e3 ? c : null;
+  }
+  async function fillerFor(malId, finished) {
+    const c = cachedFiller(malId); if (c) return c;
+    const filler = [], recap = [];
+    let page = 1, total = 0;
+    for (;;) {
+      let r, tries = 0;
+      for (;;) {
+        r = await fetch(`https://api.jikan.moe/v4/anime/${malId}/episodes?page=${page}`);
+        if (r.status !== 429 || ++tries > 4) break;
+        await sleep(1500 * tries);
+      }
+      if (!r.ok) throw new Error(r.status === 404 ? "MyAnimeList has no episode list for this show." : "MyAnimeList's episode list couldn't be loaded right now.");
+      const d = await r.json();
+      for (const ep of d.data || []) { total = Math.max(total, ep.mal_id); if (ep.filler) filler.push(ep.mal_id); if (ep.recap) recap.push(ep.mal_id); }
+      if (!(d.pagination && d.pagination.has_next_page)) break;
+      page++; await sleep(450);  // Jikan allows about 3 requests a second
+    }
+    const out = { at: Date.now(), done: !!finished, total, filler, recap };
+    store.set(FILL_KEY + malId, out);
+    return out;
+  }
+
   /* ---------- related anime ----------
    * Sequels, spin-offs and side stories of every show in your lists that aren't in your lists yet.
    * Checked in batches of 25 and cached for a day; shows added since the last check are looked up on their own. */
@@ -607,7 +701,7 @@
 
   window.Tracker = {
     STATUSES, LABELS, loadSchedule, loadSeasons, scheduleId, isFollowing, setFollowing, nextRelease, countdown, whenText, findSequels, findRelated, relOf, dismissed, dismissSequel, undismiss, isCustom, addCustom, editCustom, linkCustom, configured, loginUrl, finishLogin, logout, auth,
-    entry, entries, set, remove, sync, pending, search, refreshMedia, loadDubs, dubStatus, behind,
+    entry, entries, set, remove, sync, pending, search, refreshMedia, loadDubs, dubStatus, loadMalScores, malScore, findRecs, recsHidden, hideRec, cachedFiller, fillerFor, behind,
     exportJson, importJson, importMalXml,
     onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); },
     onError(fn) { errorListeners.add(fn); return () => errorListeners.delete(fn); },
