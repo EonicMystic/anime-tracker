@@ -204,7 +204,7 @@ footer{font-size:12.5px;color:var(--muted)}
 </div>
 
 <!-- Change the version below whenever core.js changes, so browsers fetch the new copy. -->
-<script src="core.js?v=2026-11-30e"></script>
+<script src="core.js?v=2026-11-30f"></script>
 <script>
 const T = window.Tracker;
 const $ = id => document.getElementById(id);
@@ -883,6 +883,7 @@ async function start() {
   setTimeout(() => loadSequels(false), 1500);
   if (T.loadDubs) T.loadDubs();
   if (T.loadMalScores) T.loadMalScores();
+  if (T.loadFillerFile) T.loadFillerFile();
   if (T.linkCustom) T.linkCustom().then(n => { if (n) say(n === 1 ? "AniList now has 1 of your custom shows, so it was switched to a normal AniList entry." : `AniList now has ${n} of your custom shows, so they were switched to normal AniList entries.`); }).catch(() => {});
   // Plus a one-time fill-in of where-to-watch links for shows saved before those were added.
   const live = T.entries().filter(e => e.id > 0 && ((e.airStatus !== "FINISHED" && e.status !== "DROPPED") || !e.streams)).map(e => e.id);
