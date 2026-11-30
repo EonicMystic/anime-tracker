@@ -109,7 +109,9 @@ button:focus-visible,select:focus-visible,input:focus-visible,a:focus-visible{ou
 .form .wide{grid-column:1/-1}
 .tag{font-family:var(--mono);font-size:11px;text-transform:uppercase;letter-spacing:.05em;border:1px solid var(--line);color:var(--muted);padding:0 6px;border-radius:4px}
 .tag.seq{color:var(--accent);border-color:currentColor}
-.chk{font-size:13px;color:var(--muted);display:inline-flex;align-items:center;gap:5px}
+.chk{font-size:13px;color:var(--muted);display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.btn.on{border-color:var(--accent);color:var(--accent)}
+.muted-note{font-size:12.5px;color:var(--muted)}
 .panelbox{background:var(--surface);border:1px solid var(--line);border-radius:12px;overflow:hidden}
 .panelbox h2{margin:0;display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;padding:12px 16px;border-bottom:1px solid var(--line);font-family:var(--display);font-weight:600;font-size:18px}
 .panelbox h2 small{font-family:var(--mono);font-size:12px;color:var(--muted);font-weight:500}
@@ -170,7 +172,7 @@ footer{font-size:12.5px;color:var(--muted)}
 </div>
 
 <!-- Change the version below whenever core.js changes, so browsers fetch the new copy. -->
-<script src="core.js?v=2026-11-29g"></script>
+<script src="core.js?v=2026-11-29h"></script>
 <script>
 const T = window.Tracker;
 const $ = id => document.getElementById(id);
@@ -505,7 +507,22 @@ function renderBackup() {
 
 /* ---------- related: sequels, spin-offs and side stories of shows in your lists ---------- */
 const REL = { SEQUEL: "Sequel", SPIN_OFF: "Spin-off", SIDE_STORY: "Side story" };
-let rf = prefs.get("related", { type: "", when: "", sort: "new", text: "", hidden: false });
+let rf = Object.assign({ type: "", when: "", season: "", sort: "new", text: "", hidden: false, aired: false }, prefs.get("related", {}));
+let seasons = null;  // the schedule's current and next seasons, for Follow buttons
+const SEAS = { WINTER: "Winter", SPRING: "Spring", SUMMER: "Summer", FALL: "Fall" };
+const SEAS_N = { WINTER: 1, SPRING: 2, SUMMER: 3, FALL: 4 };
+const seasonOf = x => x.season && x.seasonYear ? `${x.seasonYear}-${x.season}` : x.seasonYear ? String(x.seasonYear) : "";
+const seasonLabel = k => { const [y, q] = k.split("-"); return q ? `${SEAS[q]} ${y}` : y; };
+const seasonSort = k => { const [y, q] = k.split("-"); return Number(y) * 10 + (q ? SEAS_N[q] : 0); };
+async function loadSeasons() { if (!T.loadSeasons) return; try { seasons = await T.loadSeasons(); if (view()[0] === "related") renderRelatedList(); } catch (e) { seasons = []; /* schedule not reachable: no Follow buttons */ } }
+// The schedule season a show appears in, if it's this season or next: { key, label, sid }.
+function onSchedule(x) {
+  for (const se of seasons || []) {
+    const s = se.shows.find(s => s.id === x.id || (x.malId && s.malId === x.malId));
+    if (s) return { key: se.key, label: se.label, sid: T.scheduleId(s) };
+  }
+  return null;
+}
 let relBusy = false;
 // Shows not in your lists right now (the list can change after the last AniList check).
 function relVisible(withHidden) {
@@ -516,7 +533,6 @@ function relVisible(withHidden) {
 function relWhen(x) {
   if (x.status === "RELEASING") return "Airing now";
   if (x.status === "NOT_YET_RELEASED") {
-    const SEAS = { WINTER: "Winter", SPRING: "Spring", SUMMER: "Summer", FALL: "Fall" };
     if (x.start && x.start[1] && x.start[2]) return "Starts " + new Date(Date.UTC(x.start[0], x.start[1] - 1, x.start[2])).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
     return x.season && x.seasonYear ? `Coming ${SEAS[x.season]} ${x.seasonYear}` : x.seasonYear ? `Coming ${x.seasonYear}` : "Announced";
   }
@@ -534,20 +550,32 @@ async function checkRelated(force) {
 function renderRelated() {
   const opt = (v, l, cur) => `<option value="${esc(v)}" ${String(cur) === String(v) ? "selected" : ""}>${esc(l)}</option>`;
   const hiddenN = related ? relVisible(true).length - relVisible().length : 0;
+  if (!seasons) loadSeasons();
   $("toolbar").innerHTML = `
     <input id="r-text" type="search" placeholder="Find a show or the show it's from" value="${esc(rf.text)}" aria-label="Find">
     <select id="r-type" aria-label="Relation">${opt("", "Sequels, spin-offs & side stories", rf.type)}${Object.entries(REL).map(([k, l]) => opt(k, l === "Side story" ? "Side stories" : l + "s", rf.type)).join("")}</select>
-    <select id="r-when" aria-label="Status">${opt("", "Any status", rf.when)}${opt("FINISHED", "Already out", rf.when)}${opt("RELEASING", "Airing now", rf.when)}${opt("NOT_YET_RELEASED", "Coming soon", rf.when)}</select>
+    <select id="r-when" aria-label="Status">${opt("", "Any status", rf.when)}${opt("FINISHED", "Already out", rf.when)}${opt("RELEASING", "Airing now", rf.when)}${rf.aired ? "" : opt("NOT_YET_RELEASED", "Season announced", rf.when)}</select>
+    <select id="r-season" aria-label="Season">${opt("", "All seasons", rf.season)}${relSeasons().map(k => opt(k, seasonLabel(k), rf.season)).join("")}</select>
     <select id="r-sort" aria-label="Sort">${[["new", "Newest first"], ["old", "Oldest first"], ["title", "Title"], ["from", "By your show"]].map(([v, l]) => opt(v, "Sort: " + l, rf.sort)).join("")}</select>
+    <label class="chk"><input type="checkbox" id="r-aired" ${rf.aired ? "checked" : ""}> Aired or airing only</label>
     ${hiddenN ? `<label class="chk"><input type="checkbox" id="r-hidden" ${rf.hidden ? "checked" : ""}> Show hidden (${hiddenN})</label>` : ""}
     <button class="btn" id="r-check" ${relBusy ? "disabled" : ""}>${relBusy ? "Checking…" : "Check again"}</button>`;
-  const upd = () => { rf = { type: $("r-type").value, when: $("r-when").value, sort: $("r-sort").value, text: $("r-text").value, hidden: $("r-hidden") ? $("r-hidden").checked : rf.hidden }; prefs.set("related", rf); renderRelatedList(); };
-  ["r-type", "r-when", "r-sort"].forEach(id => $(id).onchange = upd);
+  const upd = ev => {
+    rf = { type: $("r-type").value, when: $("r-when").value, season: $("r-season").value, sort: $("r-sort").value, text: $("r-text").value,
+      hidden: $("r-hidden") ? $("r-hidden").checked : rf.hidden, aired: $("r-aired").checked };
+    if (rf.aired && rf.when === "NOT_YET_RELEASED") rf.when = "";
+    prefs.set("related", rf);
+    // The switch changes which statuses and seasons are offered, so redraw the toolbar too.
+    if (ev && ev.target.id === "r-aired") renderRelated(); else renderRelatedList();
+  };
+  ["r-type", "r-when", "r-season", "r-sort", "r-aired"].forEach(id => $(id).onchange = upd);
   if ($("r-hidden")) $("r-hidden").onchange = upd;
   $("r-text").oninput = upd;
   $("r-check").onclick = () => checkRelated(true);
   renderRelatedList();
 }
+// Seasons the related shows come from, newest first (respecting the aired-only switch).
+function relSeasons() { return [...new Set(relVisible(rf.hidden).filter(x => !rf.aired || x.status !== "NOT_YET_RELEASED").map(seasonOf).filter(Boolean))].sort((a, b) => seasonSort(b) - seasonSort(a)); }
 function renderRelatedList() {
   const box = $("out");
   if (!T.entries().some(e => e.id > 0)) { box.innerHTML = `<div class="list"><div class="empty">Add some shows to your lists, and their sequels, spin-offs and side stories you haven't added yet will show up here.</div></div>`; return; }
@@ -560,6 +588,7 @@ function renderRelatedList() {
   const dis = T.dismissed(), q = (rf.text || "").toLowerCase();
   const rel = x => T.relOf ? T.relOf(x) : x.links[0].rel;
   let list = relVisible(rf.hidden).filter(x => (!rf.type || x.links.some(l => l.rel === rf.type))
+    && (!rf.aired || x.status !== "NOT_YET_RELEASED") && (!rf.season || seasonOf(x) === rf.season)
     && (!rf.when || (rf.when === "FINISHED" ? !["RELEASING", "NOT_YET_RELEASED"].includes(x.status) : x.status === rf.when))
     && (!q || x.title.toLowerCase().includes(q) || x.links.some(l => (l.title || "").toLowerCase().includes(q))));
   const t = x => x.title.toLowerCase();
@@ -571,6 +600,10 @@ function renderRelatedList() {
   const addOpts = T.STATUSES.map(st => `<option value="${st}">${esc(T.LABELS[st])}</option>`).join("");
   box.innerHTML = `<div class="list">${list.map(x => {
     const r = rel(x), hidden = dis.includes(x.id);
+    const upcoming = ["RELEASING", "NOT_YET_RELEASED"].includes(x.status), sc = upcoming ? onSchedule(x) : null;
+    const following = sc && T.isFollowing(sc.key, sc.sid);
+    const follow = sc ? `<button class="btn ${following ? "on" : ""}" data-rfollow="${esc(sc.key)}" data-sid="${esc(sc.sid)}" aria-pressed="${following}">${following ? "✓ Following" : "+ Follow"} on schedule · ${esc(sc.label)}</button>`
+      : upcoming && seasons ? `<span class="muted-note">Not on the schedule yet</span>` : "";
     const from = x.links.slice(0, 2).map(l => esc(l.title)).join(", ") + (x.links.length > 2 ? ` and ${x.links.length - 2} more` : "");
     return `<div class="row rel" data-rid="${x.id}">${x.cover ? `<img src="${esc(x.cover)}" alt="" loading="lazy" onerror="this.removeAttribute('src');this.onerror=null">` : `<div class="ph"></div>`}
     <div style="min-width:0"><div class="t"><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title)}</a></div>
@@ -578,7 +611,7 @@ function renderRelatedList() {
       <div class="meta">From ${from}</div>
       <div class="ctrls"><button class="btn primary" data-radd="PLANNING">+ Watchlist</button>
         <select data-raddto aria-label="Add to another list"><option value="">Add to…</option>${addOpts}</select>
-        <button class="rm" data-rhide>${hidden ? "Unhide" : "Hide"}</button></div></div></div>`;
+        <button class="rm" data-rhide>${hidden ? "Unhide" : "Hide"}</button></div>${follow ? `<div class="ctrls">${follow}</div>` : ""}</div></div>`;
   }).join("")}</div>`;
 }
 async function addRelated(id, status) {
@@ -591,6 +624,9 @@ $("out").addEventListener("click", ev => {
   const row = ev.target.closest(".row.rel"); if (!row) return;
   const id = Number(row.dataset.rid);
   const add = ev.target.closest("[data-radd]"); if (add) { addRelated(id, add.dataset.radd); return; }
+  const fol = ev.target.closest("[data-rfollow]");
+  if (fol) { const on = fol.getAttribute("aria-pressed") !== "true"; T.setFollowing(fol.dataset.rfollow, fol.dataset.sid, on);
+    const x = (related || []).find(r => r.id === id); say(on ? `Following "${esc(x ? x.title : "")}" on the schedule.` : `Stopped following "${esc(x ? x.title : "")}" on the schedule.`); return; }
   if (ev.target.closest("[data-rhide]")) { if (T.dismissed().includes(id)) T.undismiss(id); else T.dismissSequel(id); }
 });
 $("out").addEventListener("change", ev => {
