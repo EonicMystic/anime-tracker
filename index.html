@@ -148,7 +148,7 @@ footer{font-size:12.5px;color:var(--muted)}
     <div class="results" id="results"></div>
     <button class="linkbtn" id="customToggle" type="button" aria-expanded="false">Can't find it on AniList? Add a custom entry</button>
     <form class="panel" id="customForm" hidden>
-      <h2 style="margin:0">Custom entry</h2>
+      <h2 style="margin:0" id="c-head">Custom entry</h2>
       <p class="sub" style="margin:4px 0 0;font-size:13px">For shows AniList doesn't have. Custom entries are saved in this browser and in backups, but don't sync to AniList. If AniList adds the show later and you gave a MyAnimeList link, it switches over to AniList automatically.</p>
       <div class="form">
         <label class="wide">Title<input id="c-title" required maxlength="200"></label>
@@ -159,7 +159,7 @@ footer{font-size:12.5px;color:var(--muted)}
         <label>List<select id="c-status"></select></label>
         <label class="wide">MyAnimeList link or ID (optional)<input id="c-mal" placeholder="https://myanimelist.net/anime/12345"></label>
       </div>
-      <div style="display:flex;gap:8px;margin-top:12px"><button class="btn primary" type="submit">Add custom entry</button><button class="btn" type="button" id="c-cancel">Cancel</button></div>
+      <div style="display:flex;gap:8px;margin-top:12px"><button class="btn primary" type="submit" id="c-submit">Add custom entry</button><button class="btn" type="button" id="c-cancel">Cancel</button></div>
     </form>
   </div>
 
@@ -172,7 +172,7 @@ footer{font-size:12.5px;color:var(--muted)}
 </div>
 
 <!-- Change the version below whenever core.js changes, so browsers fetch the new copy. -->
-<script src="core.js?v=2026-11-29h"></script>
+<script src="core.js?v=2026-11-29i"></script>
 <script>
 const T = window.Tracker;
 const $ = id => document.getElementById(id);
@@ -256,22 +256,43 @@ function metaBits(m) {
 
 /* ---------- custom entries ---------- */
 $("c-status").innerHTML = T.STATUSES.map(s => `<option value="${s}">${T.LABELS[s]}</option>`).join("");
+let editingId = null;  // custom entry being edited, or null when adding a new one
 function openCustom(title) {
+  editingId = null; $("customForm").reset();
+  $("c-head").textContent = "Custom entry"; $("c-submit").textContent = "Add custom entry";
   $("customForm").hidden = false; $("customToggle").setAttribute("aria-expanded", "true");
   if (title != null) $("c-title").value = title;
   $("c-title").focus();
 }
-$("customToggle").onclick = () => $("customForm").hidden ? openCustom($("q").value.trim()) : ($("customForm").hidden = true, $("customToggle").setAttribute("aria-expanded", "false"));
-$("c-cancel").onclick = () => { $("customForm").hidden = true; $("customToggle").setAttribute("aria-expanded", "false"); };
+function editCustom(e) {
+  editingId = e.id;
+  $("c-head").textContent = "Edit custom entry"; $("c-submit").textContent = "Save changes";
+  $("c-title").value = e.title || ""; $("c-eps").value = e.episodes || ""; $("c-len").value = e.duration || "";
+  $("c-format").value = e.format && FORMAT[e.format] && [...$("c-format").options].some(o => o.value === e.format) ? e.format : "TV";
+  $("c-year").value = e.seasonYear || ""; $("c-status").value = e.status; $("c-mal").value = e.malId ? `https://myanimelist.net/anime/${e.malId}` : "";
+  $("customForm").hidden = false; $("customToggle").setAttribute("aria-expanded", "true");
+  $("customForm").scrollIntoView({ behavior: "smooth", block: "center" });
+  $("c-title").focus({ preventScroll: true });
+}
+function closeCustom() { editingId = null; $("customForm").reset(); $("customForm").hidden = true; $("customToggle").setAttribute("aria-expanded", "false"); }
+$("customToggle").onclick = () => $("customForm").hidden || editingId != null ? openCustom($("q").value.trim()) : closeCustom();
+$("c-cancel").onclick = closeCustom;
 $("customForm").onsubmit = async ev => {
   ev.preventDefault();
   const title = $("c-title").value.trim(); if (!title) return;
   const malMatch = $("c-mal").value.match(/(\d{1,7})/);
   const malId = malMatch ? Number(malMatch[1]) : null;
+  const info = { title, malId, episodes: Number($("c-eps").value) || null, duration: Number($("c-len").value) || null,
+                 format: $("c-format").value, seasonYear: Number($("c-year").value) || null };
+  if (editingId != null) {
+    try { await T.editCustom(editingId, info, { status: $("c-status").value }); } catch (e) { say(esc(e.message), true); return; }
+    closeCustom(); say(`Saved changes to "${esc(title)}".`);
+    if (malId) T.linkCustom().then(n => { if (n) say(`AniList has "${esc(title)}", so it was switched to a normal AniList entry.`); }).catch(() => {});
+    return;
+  }
   if (malId && T.entry(-malId)) { say(`"${esc(title)}" is already in your list as a custom entry.`, true); return; }
-  await T.addCustom({ title, malId, episodes: Number($("c-eps").value) || null, duration: Number($("c-len").value) || null,
-                      format: $("c-format").value, seasonYear: Number($("c-year").value) || null }, { status: $("c-status").value });
-  $("customForm").reset(); $("customForm").hidden = true; $("customToggle").setAttribute("aria-expanded", "false");
+  await T.addCustom(info, { status: $("c-status").value });
+  closeCustom();
   say(`Added "${esc(title)}" as a custom entry.${malId ? " It'll switch to AniList automatically if AniList adds it." : ""}`);
   if (malId) T.linkCustom().then(n => { if (n) say(`AniList already has "${esc(title)}", so it was added as a normal entry instead.`); }).catch(() => {});
 };
@@ -360,7 +381,7 @@ function renderToolbar(status) {
   $("toolbar").innerHTML = `
     <input id="f-text" type="search" placeholder="Find in this list" value="${esc(filt.text)}" aria-label="Find in this list">
     <select id="f-sort" aria-label="Sort">${[["updated", "Recently updated"], ["title", "Title"], ["score", "Score"], ["progress", "Progress"], ["year", "Year"], ["new", "New episodes first"], ["next", "Next episode soonest"]].map(([v, l]) => opt(v, "Sort: " + l, filt.sort)).join("")}</select>
-    <select id="f-format" aria-label="Format">${opt("", "All formats", filt.format)}${formats.map(f => opt(f, FORMAT[f] || f, filt.format)).join("")}</select>
+    <select id="f-format" aria-label="Format">${opt("", "All formats", filt.format)}${formats.map(f => opt(f, FORMAT[f] || f, filt.format)).join("")}${list.some(e => T.isCustom(e)) || filt.format === "custom" ? opt("custom", "Custom entries only", filt.format) : ""}</select>
     <select id="f-year" aria-label="Year">${opt("", "All years", filt.year)}${years.map(y => opt(y, y, filt.year)).join("")}</select>
     <select id="f-genre" aria-label="Genre">${opt("", "All genres", filt.genre)}${genres.map(g => opt(g, g, filt.genre)).join("")}</select>`;
   const upd = () => { filt = { sort: $("f-sort").value, format: $("f-format").value, year: $("f-year").value, genre: $("f-genre").value, text: $("f-text").value }; prefs.set("filters", filt); renderList(status, false); };
@@ -398,7 +419,7 @@ function entryRow(e) {
       <select data-act="status" aria-label="List">${T.STATUSES.map(s => `<option value="${s}" ${s === e.status ? "selected" : ""}>${T.LABELS[s]}</option>`).join("")}</select>
       <select data-act="score" aria-label="Score"><option value="0">Score –</option>${[10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map(n => `<option value="${n}" ${Math.round(e.score) === n ? "selected" : ""}>Score ${n}</option>`).join("")}</select>
       <label>Rewatched <input type="number" min="0" max="99" value="${e.repeat || 0}" data-act="repeat" aria-label="Times rewatched"></label>
-      <button class="rm ${confirmId === e.id ? "confirm" : ""}" data-act="remove">${confirmId === e.id ? "Tap again to remove" : "Remove"}</button>
+      ${T.isCustom && T.isCustom(e) ? `<button class="rm" data-act="edit">Edit</button>` : ""}<button class="rm ${confirmId === e.id ? "confirm" : ""}" data-act="remove">${confirmId === e.id ? "Tap again to remove" : "Remove"}</button>
     </div></div></div>`;
 }
 function renderList(status, withToolbar = true) {
@@ -406,7 +427,7 @@ function renderList(status, withToolbar = true) {
   const q = (filt.text || "").toLowerCase();
   const inList = e => status === "ALL" || e.status === status;
   let list = T.entries().filter(e => inList(e)
-    && (!filt.format || e.format === filt.format) && (!filt.year || String(e.seasonYear) === String(filt.year))
+    && (!filt.format || (filt.format === "custom" ? T.isCustom(e) : e.format === filt.format)) && (!filt.year || String(e.seasonYear) === String(filt.year))
     && (!filt.genre || (e.genres || []).includes(filt.genre)) && (!q || (e.title || "").toLowerCase().includes(q) || (e.romaji || "").toLowerCase().includes(q)));
   const label = status === "ALL" ? "your list" : T.LABELS[status];
   const all = T.entries().filter(inList).length;
@@ -418,6 +439,7 @@ $("out").addEventListener("click", async ev => {
   const id = Number(b.closest(".row").dataset.id), e = T.entry(id); if (!e) return;
   if (b.dataset.act === "plus") await T.set(id, { progress: (e.progress || 0) + 1 });
   if (b.dataset.act === "minus") await T.set(id, { progress: (e.progress || 0) - 1 });
+  if (b.dataset.act === "edit") { editCustom(e); return; }
   if (b.dataset.act === "remove") { if (confirmId === id) { confirmId = null; await T.remove(id); } else { confirmId = id; render(); } }
 });
 $("out").addEventListener("change", async ev => {
