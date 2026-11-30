@@ -603,8 +603,32 @@
    * Fetched only when you ask for a show, a page of 100 episodes at a time, and cached on this device:
    * a week for finished shows, a day for ones still airing. */
   const FILL_KEY = "tracker:filler:";
+  // The schedule's filler job prebuilds data/filler.json ({ malId: { f: "345-361,...", r: recaps, n: episodes } }),
+  // so most shows never need a live Jikan request. Loaded once per visit.
+  let fillerFile = null, fillerFileLoading = null;
+  const unranges = t => (t || "").split(",").filter(Boolean).flatMap(p => { const [a, b] = p.split("-").map(Number); return Array.from({ length: (b || a) - a + 1 }, (_, i) => a + i); });
+  async function loadFillerFile() {
+    if (fillerFile) return true;
+    if (fillerFileLoading) return fillerFileLoading;
+    fillerFileLoading = (async () => {
+      try {
+        const r = await fetch("/anime-schedule/data/filler.json", { cache: "no-cache" });
+        if (!r.ok) return false;
+        fillerFile = await r.json(); listeners.forEach(fn => fn());
+        return true;
+      } catch (e) { return false; } finally { fillerFileLoading = null; }
+    })();
+    return fillerFileLoading;
+  }
+  const fileCache = new Map();
   function cachedFiller(malId) {
-    const c = malId ? store.get(FILL_KEY + malId, null) : null;
+    if (!malId) return null;
+    const x = fillerFile && fillerFile[String(malId)];
+    if (x) {
+      if (!fileCache.has(malId)) fileCache.set(malId, { total: x.n, done: !!x.done, filler: unranges(x.f), recap: unranges(x.r), from: "file" });
+      return fileCache.get(malId);
+    }
+    const c = store.get(FILL_KEY + malId, null);
     return c && Date.now() - c.at < (c.done ? 7 : 1) * 24 * 3600e3 ? c : null;
   }
   // onProgress(page, lastPage) reports how far along it is. Each request gives up after 20 seconds and is
@@ -712,7 +736,7 @@
 
   window.Tracker = {
     STATUSES, LABELS, loadSchedule, loadSeasons, scheduleId, isFollowing, setFollowing, nextRelease, countdown, whenText, findSequels, findRelated, relOf, dismissed, dismissSequel, undismiss, isCustom, addCustom, editCustom, linkCustom, configured, loginUrl, finishLogin, logout, auth,
-    entry, entries, set, remove, sync, pending, search, refreshMedia, loadDubs, dubStatus, loadMalScores, malScore, findRecs, recsHidden, hideRec, cachedFiller, fillerFor, behind,
+    entry, entries, set, remove, sync, pending, search, refreshMedia, loadDubs, dubStatus, loadMalScores, malScore, findRecs, recsHidden, hideRec, loadFillerFile, cachedFiller, fillerFor, behind,
     exportJson, importJson, importMalXml,
     onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); },
     onError(fn) { errorListeners.add(fn); return () => errorListeners.delete(fn); },
