@@ -76,6 +76,7 @@ button:focus-visible,select:focus-visible,input:focus-visible,a:focus-visible{ou
 .toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .toolbar select,.toolbar input{border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:6px 10px;font-size:13px;min-width:0}
 .toolbar input{flex:1 1 160px}
+.toolbar .chk input{flex:none;width:auto;padding:0;border-radius:3px}
 .list{background:var(--surface);border:1px solid var(--line);border-radius:12px;overflow:hidden}
 .row{display:grid;grid-template-columns:48px minmax(0,1fr);gap:12px;padding:12px 14px;border-top:1px solid var(--line)}
 .row:first-child{border-top:0}
@@ -123,6 +124,16 @@ button:focus-visible,select:focus-visible,input:focus-visible,a:focus-visible{ou
 .tag{font-family:var(--mono);font-size:11px;text-transform:uppercase;letter-spacing:.05em;border:1px solid var(--line);color:var(--muted);padding:0 6px;border-radius:4px}
 .tag.seq{color:var(--accent);border-color:currentColor}
 .dub{color:var(--accent);font-weight:600}
+.mal{font-weight:600;color:var(--ink)}
+.fin{color:var(--ink)}
+.fg{color:var(--warn)}
+.linkbtn.sm{font-size:12.5px;padding:0}
+.mini{font-size:13px;margin:10px 0 4px;color:var(--muted);font-weight:600}
+.cmp{list-style:none;margin:0;padding:0;display:grid;gap:5px;font-size:13px}
+.cmp li{display:flex;justify-content:space-between;gap:10px}
+.cmp .k{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.cmp .c{white-space:nowrap;color:var(--muted)}
+.cmp .up{color:var(--good)}.cmp .down{color:var(--warn)}
 .left{font-family:var(--mono);font-size:11px;text-transform:uppercase;letter-spacing:.05em;border:1px solid var(--line);color:var(--muted);padding:0 6px;border-radius:4px}
 .where{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin-top:3px;font-size:12.5px;color:var(--muted)}
 .where .svc{display:inline-flex;align-items:center;gap:5px;font-weight:600;color:var(--ink)}
@@ -193,13 +204,13 @@ footer{font-size:12.5px;color:var(--muted)}
 </div>
 
 <!-- Change the version below whenever core.js changes, so browsers fetch the new copy. -->
-<script src="core.js?v=2026-11-30c"></script>
+<script src="core.js?v=2026-11-30d"></script>
 <script>
 const T = window.Tracker;
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const VIEWS = [["all", "ALL", "All"], ["watching", "CURRENT", "Watching"], ["rewatching", "REPEATING", "Rewatching"], ["watchlist", "PLANNING", "Watchlist"], ["completed", "COMPLETED", "Completed"],
-               ["paused", "PAUSED", "Paused"], ["dropped", "DROPPED", "Dropped"], ["related", null, "Related"], ["stats", null, "Stats"], ["backup", null, "Import & export"]];
+               ["paused", "PAUSED", "Paused"], ["dropped", "DROPPED", "Dropped"], ["related", null, "Related"], ["foryou", null, "For you"], ["stats", null, "Stats"], ["backup", null, "Import & export"]];
 const FORMAT = { TV: "TV", TV_SHORT: "TV short", MOVIE: "Movie", SPECIAL: "Special", OVA: "OVA", ONA: "ONA", MUSIC: "Music" };
 const cap = s => s ? s[0] + s.slice(1).toLowerCase() : "";
 const prefs = { get(k, d) { try { const v = localStorage.getItem("tracker:pref:" + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
@@ -286,6 +297,8 @@ function watchBit(m) {
   if (!out.size) return "";
   return `<div class="where">Watch on ${[...out.values()].map(({ v, url }) => `<span class="svc"><i style="background:${esc(v.color)}"></i>${url ? `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(v.name)}</a>` : esc(v.name)}</span>`).join("")}</div>`;
 }
+// MyAnimeList score, from the schedule's data/mal-scores.json.
+function malBit(m) { const v = T.malScore ? T.malScore(m.malId) : null; return v ? `<span class="mal" title="MyAnimeList score">MAL ${v.toFixed(2)}</span>` : ""; }
 // English dub: from the MAL-Dubs list (by MyAnimeList ID), or announced on this season's schedule.
 function dubBit(m) {
   const st = T.dubStatus ? T.dubStatus(m.malId) : null;
@@ -299,7 +312,7 @@ function dubBit(m) {
 function metaBits(m) {
   return [FORMAT[m.format] || m.format, m.season ? `${cap(m.season)} ${m.seasonYear}` : m.seasonYear,
           m.episodes ? `${m.episodes} ep${m.episodes === 1 ? "" : "s"}${m.duration ? ` · ${m.duration} min` : ""}` : null,
-          m.studio].filter(Boolean).map(x => `<span>${esc(x)}</span>`).join("") + dubBit(m);
+          m.studio].filter(Boolean).map(x => `<span>${esc(x)}</span>`).join("") + malBit(m) + dubBit(m);
 }
 
 /* ---------- custom entries ---------- */
@@ -415,7 +428,8 @@ function renderTabs() {
   const cur = view()[0];
   const counts = { ALL: T.entries().length }; T.entries().forEach(e => counts[e.status] = (counts[e.status] || 0) + 1);
   if (related) counts.RELATED = relVisible().length;
-  $("tabs").innerHTML = VIEWS.map(([k, s, l]) => { const n = s ? counts[s] || 0 : k === "related" && related ? counts.RELATED : null;
+  if (recs) counts.RECS = recVisible().length;
+  $("tabs").innerHTML = VIEWS.map(([k, s, l]) => { const n = s ? counts[s] || 0 : k === "related" && related ? counts.RELATED : k === "foryou" && recs ? counts.RECS : null;
     return `<a href="#${k}" ${k === cur ? 'aria-current="page"' : ""}>${l}${n != null ? `<span class="n">${n}</span>` : ""}</a>`; }).join("");
 }
 function renderToolbar(status) {
@@ -431,9 +445,13 @@ function renderToolbar(status) {
     <select id="f-sort" aria-label="Sort">${[["updated", "Recently updated"], ["title", "Title"], ["score", "Score"], ["progress", "Progress"], ["year", "Year"], ["new", "Most episodes to watch"], ["next", "Next episode soonest"]].map(([v, l]) => opt(v, "Sort: " + l, filt.sort)).join("")}</select>
     <select id="f-format" aria-label="Format">${opt("", "All formats", filt.format)}${formats.map(f => opt(f, FORMAT[f] || f, filt.format)).join("")}${list.some(e => T.isCustom(e)) || filt.format === "custom" ? opt("custom", "Custom entries only", filt.format) : ""}</select>
     <select id="f-year" aria-label="Year">${opt("", "All years", filt.year)}${years.map(y => opt(y, y, filt.year)).join("")}</select>
-    <select id="f-genre" aria-label="Genre">${opt("", "All genres", filt.genre)}${genres.map(g => opt(g, g, filt.genre)).join("")}</select>`;
+    <select id="f-genre" aria-label="Genre">${opt("", "All genres", filt.genre)}${genres.map(g => opt(g, g, filt.genre)).join("")}</select>
+    ${["ALL", "CURRENT", "REPEATING", "PAUSED"].includes(status) ? `<select id="f-pace" aria-label="Your pace">${[1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20].map(n => opt(n, `Pace: ${n} a day`, pace)).join("")}</select>
+    <label class="chk" title="Filler and recap episodes from MyAnimeList, for shows whose filler guide you've opened"><input type="checkbox" id="f-skip" ${skipFiller ? "checked" : ""}> Skip filler</label>` : ""}`;
   const upd = () => { filt = { sort: $("f-sort").value, format: $("f-format").value, year: $("f-year").value, genre: $("f-genre").value, text: $("f-text").value }; prefs.set("filters", filt); renderList(status, false); };
   ["f-sort", "f-format", "f-year", "f-genre"].forEach(id => $(id).onchange = upd);
+  if ($("f-pace")) $("f-pace").onchange = () => { pace = Number($("f-pace").value); prefs.set("pace", pace); renderList(status, false); };
+  if ($("f-skip")) $("f-skip").onchange = () => { skipFiller = $("f-skip").checked; prefs.set("skipFiller", skipFiller); renderList(status, false); };
   $("f-text").oninput = upd;
 }
 function sorted(list) {
@@ -447,11 +465,54 @@ function sorted(list) {
 }
 // Dropdown for "watched through episode N": 0 up to the episode count, or past what's out
 // when the total isn't known yet.
+/* ---------- finish-by estimates and filler ---------- */
+let pace = prefs.get("pace", 2), skipFiller = prefs.get("skipFiller", false);
+const fillerBusy = new Set();
+const isDone = e => ["FINISHED", "CANCELLED"].includes(e.airStatus);
+const fillerOf = e => e.malId && T.cachedFiller ? T.cachedFiller(e.malId) : null;
+const skippable = (f, n) => !!f && (f.filler.includes(n) || f.recap.includes(n));
+// Long shows (40+ episodes) get the filler guide; that's where MyAnimeList marks filler.
+const longShow = e => e.malId && Math.max(e.episodes || 0, e.aired || 0) >= 40;
+// "176–196, 220, 223–225"
+function ranges(nums) {
+  const out = []; let a = null, b = null;
+  for (const n of nums) { if (b !== null && n === b + 1) { b = n; continue; } if (a !== null) out.push(a === b ? `${a}` : `${a}–${b}`); a = b = n; }
+  if (a !== null) out.push(a === b ? `${a}` : `${a}–${b}`);
+  return out;
+}
+const fmtDay = d => d.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(d.getFullYear() !== new Date().getFullYear() ? { year: "numeric" } : {}) });
+// "157 left · about 60 h · done by Mar 4 at 2 a day"
+function finishLine(e) {
+  if (!["CURRENT", "REPEATING", "PAUSED"].includes(e.status)) return "";
+  const p = e.progress || 0, end = isDone(e) ? (e.episodes || e.aired || 0) : (e.aired || 0);
+  if (end <= p) return "";
+  const f = fillerOf(e);
+  let eps = []; for (let n = p + 1; n <= end; n++) eps.push(n);
+  const skip = eps.filter(n => skippable(f, n)).length, left = eps.length, watch = skipFiller && f ? left - skip : left;
+  const hrs = watch * (e.duration || 24) / 60;
+  let when = "";
+  if (isDone(e)) when = `done by ${fmtDay(new Date(Date.now() + Math.ceil(watch / pace) * 864e5))}`;
+  else if (pace > 1 / 7) when = `caught up by ${fmtDay(new Date(Date.now() + Math.ceil(watch / (pace - 1 / 7)) * 864e5))}`;
+  const fill = f && skip ? ` (${skip} filler or recap)` : "";
+  return `<div class="meta fin">${left} ${isDone(e) ? "left" : "to catch up"}${fill} · about ${hrs >= 10 ? Math.round(hrs) : hrs.toFixed(1)} h${skipFiller && skip ? " skipping filler" : ""}${when ? ` · ${when} at ${pace} a day` : ""}</div>`;
+}
+// Filler guide line: a button until it's loaded, then the filler still ahead of you.
+function fillerLine(e) {
+  if (!longShow(e) || e.status === "COMPLETED" || e.status === "DROPPED") return "";
+  const f = fillerOf(e);
+  if (!f) return `<div class="meta"><button class="linkbtn sm" data-act="filler" ${fillerBusy.has(e.id) ? "disabled" : ""}>${fillerBusy.has(e.id) ? "Loading filler guide…" : "Show filler guide"}</button></div>`;
+  if (!f.filler.length && !f.recap.length) return `<div class="meta fg">MyAnimeList doesn't list any filler for this show.</div>`;
+  const p = e.progress || 0, ahead = f.filler.filter(n => n > p), recaps = f.recap.filter(n => n > p);
+  if (!ahead.length && !recaps.length) return `<div class="meta fg">No filler left ahead of you (${f.filler.length} filler episodes in total).</div>`;
+  const r = ranges(ahead);
+  return `<div class="meta fg">Filler ahead: ${r.length ? `eps ${esc(r.slice(0, 4).join(", "))}${r.length > 4 ? ` and ${r.length - 4} more stretches` : ""}` : "none"}${recaps.length ? ` · ${recaps.length} recap${recaps.length === 1 ? "" : "s"}` : ""}</div>`;
+}
 function epSelect(e) {
   const p = e.progress || 0;
   const max = e.episodes || Math.max(p + 25, e.aired || 0, 12);
+  const f = fillerOf(e);
   let o = "";
-  for (let i = 0; i <= max; i++) o += `<option value="${i}"${i === p ? " selected" : ""}>${i}</option>`;
+  for (let i = 0; i <= max; i++) o += `<option value="${i}"${i === p ? " selected" : ""}>${i}${f && f.filler.includes(i) ? " · filler" : f && f.recap.includes(i) ? " · recap" : ""}</option>`;
   return `<select class="epsel" data-act="progress" aria-label="Watched through episode">${o}</select>`;
 }
 function entryRow(e) {
@@ -460,8 +521,8 @@ function entryRow(e) {
   const total = e.episodes || "?";
   return `<div class="row" data-id="${e.id}">${e.cover ? `<img src="${esc(e.cover)}" alt="" loading="lazy" onerror="this.removeAttribute('src');this.onerror=null">` : `<div class="ph"></div>`}
   <div><div class="t">${e.url || e.id > 0 ? `<a href="${esc(e.url || `https://anilist.co/anime/${e.id}`)}" target="_blank" rel="noopener">${esc(e.title)}</a>` : esc(e.title)}</div>
-    <div class="meta">${T.isCustom && T.isCustom(e) ? `<span class="tag" title="Not on AniList; saved in this browser only">Custom</span>` : ""}${metaBits(e)}${nb ? (["FINISHED", "CANCELLED"].includes(e.airStatus) ? `<span class="left">${nb} episode${nb === 1 ? "" : "s"} left</span>` : `<span class="new">${nb} new episode${nb === 1 ? "" : "s"}</span>`) : ""}${e.synced === false && T.auth() ? `<span>Waiting to sync</span>` : ""}</div>${watchBit(e)}
-    ${nx ? `<div class="meta nx">Next: ${nx.ep ? `Ep ${nx.ep} · ` : ""}${nx.est ? "≈ " : ""}${T.whenText(nx.at)} · <span class="cd ${nx.at <= Date.now() ? "out" : ""}" data-at="${nx.at}">${T.countdown(nx.at)}</span></div>` : ""}
+    <div class="meta">${T.isCustom && T.isCustom(e) ? `<span class="tag" title="Not on AniList; saved in this browser only">Custom</span>` : ""}${metaBits(e)}${nb ? (["FINISHED", "CANCELLED"].includes(e.airStatus) ? (finishLine(e) ? "" : `<span class="left">${nb} episode${nb === 1 ? "" : "s"} left</span>`) : `<span class="new">${nb} new episode${nb === 1 ? "" : "s"}</span>`) : ""}${e.synced === false && T.auth() ? `<span>Waiting to sync</span>` : ""}</div>${watchBit(e)}
+    ${nx ? `<div class="meta nx">Next: ${nx.ep ? `Ep ${nx.ep} · ` : ""}${nx.est ? "≈ " : ""}${T.whenText(nx.at)} · <span class="cd ${nx.at <= Date.now() ? "out" : ""}" data-at="${nx.at}">${T.countdown(nx.at)}</span></div>` : ""}${finishLine(e)}${fillerLine(e)}
     <div class="ctrls">
       <span class="prog"><button data-act="minus" aria-label="One episode fewer" ${!e.progress ? "disabled" : ""}>−</button>${epSelect(e)}<span class="of">/ ${total}</span><button data-act="plus" aria-label="Mark next episode watched" ${e.episodes && e.progress >= e.episodes ? "disabled" : ""}>+</button></span>
       <select data-act="status" aria-label="List">${T.STATUSES.map(s => `<option value="${s}" ${s === e.status ? "selected" : ""}>${T.LABELS[s]}</option>`).join("")}</select>
@@ -485,7 +546,17 @@ function renderList(status, withToolbar = true) {
 $("out").addEventListener("click", async ev => {
   const b = ev.target.closest("[data-act]"); if (!b || b.tagName === "SELECT" || b.tagName === "INPUT") return;
   const id = Number(b.closest(".row").dataset.id), e = T.entry(id); if (!e) return;
-  if (b.dataset.act === "plus") await T.set(id, { progress: (e.progress || 0) + 1 });
+  if (b.dataset.act === "plus") {
+    let n = (e.progress || 0) + 1;
+    const f = skipFiller ? fillerOf(e) : null, end = e.episodes || e.aired || n;
+    while (f && skippable(f, n) && n < end) n++;  // Skip filler: jump past filler and recaps
+    await T.set(id, { progress: n });
+  }
+  if (b.dataset.act === "filler") {
+    fillerBusy.add(id); render();
+    try { await T.fillerFor(e.malId, isDone(e)); } catch (err) { say(esc(err.message || "The filler guide couldn't be loaded."), true); }
+    fillerBusy.delete(id); render(); return;
+  }
   if (b.dataset.act === "minus") await T.set(id, { progress: (e.progress || 0) - 1 });
   if (b.dataset.act === "edit") { editCustom(e); return; }
   if (b.dataset.act === "remove") { if (confirmId === id) { confirmId = null; await T.remove(id); } else { confirmId = id; render(); } }
@@ -522,11 +593,26 @@ function renderStats() {
     </div>
     <div class="panel"><h2>By list</h2>${bars(T.STATUSES.map(s => [T.LABELS[s], counts[s] || 0]))}</div>
     <div class="panel"><h2>Score spread</h2>${scored.length ? `<div class="scores">${dist.map(n => `<div style="height:${(n / dmax * 100).toFixed(1)}%" title="${n} show${n === 1 ? "" : "s"}"></div>`).join("")}</div><div class="scorelab">${dist.map((_, i) => `<span>${i + 1}</span>`).join("")}</div>` : `<p class="sub" style="margin:0">Score a few shows to see how your ratings spread out.</p>`}</div>
+    ${malPanel(scored)}
     <div class="panel"><h2>Top genres</h2>${bars(tally(e => e.genres))}</div>
     <div class="panel"><h2>Top studios</h2>${bars(tally(e => e.studio))}</div>
     <div class="panel"><h2>Formats</h2>${bars(tally(e => FORMAT[e.format] || e.format))}</div>
     <p class="sub" style="margin:0;font-size:12.5px">Genres, studios and formats count shows you've started (everything but the Watchlist). Days watched assumes 24-minute episodes when a show's length isn't listed.</p>
   </div>`;
+}
+
+// Your scores next to MyAnimeList's: average gap and the shows you rate most above and below MAL.
+function malPanel(scored) {
+  const both = scored.map(e => ({ e, mal: T.malScore ? T.malScore(e.malId) : null })).filter(x => x.mal).map(x => ({ ...x, d: x.e.score - x.mal }));
+  if (both.length < 3) return "";
+  const avgMine = both.reduce((n, x) => n + x.e.score, 0) / both.length, avgMal = both.reduce((n, x) => n + x.mal, 0) / both.length;
+  const gap = avgMine - avgMal;
+  const row = x => `<li><span class="k">${esc(x.e.title)}</span><span class="c">You ${x.e.score} · MAL ${x.mal.toFixed(2)} · <b class="${x.d >= 0 ? "up" : "down"}">${x.d >= 0 ? "+" : "−"}${Math.abs(x.d).toFixed(1)}</b></span></li>`;
+  const hi = both.slice().sort((a, b) => b.d - a.d).filter(x => x.d > 0).slice(0, 5), lo = both.slice().sort((a, b) => a.d - b.d).filter(x => x.d < 0).slice(0, 5);
+  return `<div class="panel"><h2>You vs MyAnimeList</h2>
+    <p class="sub" style="margin:0 0 10px">Across ${both.length} shows you've scored, you average <b>${avgMine.toFixed(2)}</b> and MAL averages <b>${avgMal.toFixed(2)}</b>, so you score ${Math.abs(gap) < 0.15 ? "about the same as MAL" : `<b>${Math.abs(gap).toFixed(2)} ${gap > 0 ? "higher" : "lower"}</b> than MAL on average`}.</p>
+    ${hi.length ? `<h3 class="mini">You like more than MAL does</h3><ul class="cmp">${hi.map(row).join("")}</ul>` : ""}
+    ${lo.length ? `<h3 class="mini">You like less than MAL does</h3><ul class="cmp">${lo.map(row).join("")}</ul>` : ""}</div>`;
 }
 
 /* ---------- import & export ---------- */
@@ -704,12 +790,79 @@ $("out").addEventListener("change", ev => {
   addRelated(Number(el.closest(".row.rel").dataset.rid), el.value);
 });
 
+/* ---------- for you: AniList recommendations from your highest-scored shows ---------- */
+let recs = null, recErr = "", recBusy = false;
+let yf = Object.assign({ when: "", hidden: false }, prefs.get("foryou", {}));
+function recVisible(withHidden) {
+  const hid = T.recsHidden();
+  return (recs || []).filter(x => !T.entry(x.id) && !(x.malId && T.entry(-x.malId)) && (withHidden || !hid.includes(x.id)));
+}
+async function loadRecs(force) {
+  if (recBusy || !T.findRecs) return; recBusy = true; recErr = ""; if (view()[0] === "foryou") render();
+  try { recs = await T.findRecs(force); } catch (e) { recErr = e.message || "AniList couldn't be reached."; }
+  recBusy = false; render();
+}
+function renderForYou() {
+  const opt = (v, l, cur) => `<option value="${esc(v)}" ${String(cur) === String(v) ? "selected" : ""}>${esc(l)}</option>`;
+  const hiddenN = recs ? recVisible(true).length - recVisible().length : 0;
+  $("toolbar").innerHTML = `
+    <select id="y-when" aria-label="Status">${opt("", "Any status", yf.when)}${opt("FINISHED", "Already out", yf.when)}${opt("RELEASING", "Airing now", yf.when)}${opt("NOT_YET_RELEASED", "Not out yet", yf.when)}</select>
+    ${hiddenN ? `<label class="chk"><input type="checkbox" id="y-hidden" ${yf.hidden ? "checked" : ""}> Show hidden (${hiddenN})</label>` : ""}
+    <button class="btn" id="y-check" ${recBusy ? "disabled" : ""}>${recBusy ? "Checking…" : "Check again"}</button>`;
+  const upd = () => { yf = { when: $("y-when").value, hidden: $("y-hidden") ? $("y-hidden").checked : yf.hidden }; prefs.set("foryou", yf); renderForYouList(); };
+  $("y-when").onchange = upd; if ($("y-hidden")) $("y-hidden").onchange = upd;
+  $("y-check").onclick = () => loadRecs(true);
+  renderForYouList();
+}
+function renderForYouList() {
+  const box = $("out");
+  if (!T.entries().some(e => e.id > 0 && e.score > 0)) { box.innerHTML = `<div class="list"><div class="empty">Score some of the shows you've watched, and shows that fans of your favorites recommend will show up here.</div></div>`; return; }
+  if (!recs) {
+    box.innerHTML = `<div class="list"><div class="empty">${recErr ? `Couldn't check AniList: ${esc(recErr)} <button class="linkbtn" id="y-retry">Try again</button>` : "Finding shows that fans of your favorites recommend… This takes a few seconds."}</div></div>`;
+    if ($("y-retry")) $("y-retry").onclick = () => loadRecs(false);
+    if (!recErr && !recBusy) loadRecs(false);
+    return;
+  }
+  const hid = T.recsHidden();
+  const list = recVisible(yf.hidden).filter(x => !yf.when || (yf.when === "FINISHED" ? !["RELEASING", "NOT_YET_RELEASED"].includes(x.airStatus) : x.airStatus === yf.when));
+  if (!list.length) { box.innerHTML = `<div class="list"><div class="empty">${recVisible().length ? "Nothing here matches the filter." : "No recommendations left that aren't already in your lists. Check again after scoring more shows."}</div></div>`; return; }
+  const addOpts = T.STATUSES.map(st => `<option value="${st}">${esc(T.LABELS[st])}</option>`).join("");
+  box.innerHTML = `<div class="list">${list.slice(0, 60).map(x => {
+    const from = x.from.slice(0, 3).map(f => esc(f.title)).join(", ") + (x.from.length > 3 ? ` and ${x.from.length - 3} more` : "");
+    const when = x.airStatus === "RELEASING" ? "Airing now" : x.airStatus === "NOT_YET_RELEASED" ? "Not out yet" : "";
+    return `<div class="row rec" data-rec="${x.id}">${x.cover ? `<img src="${esc(x.cover)}" alt="" loading="lazy" onerror="this.removeAttribute('src');this.onerror=null">` : `<div class="ph"></div>`}
+    <div style="min-width:0"><div class="t"><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title)}</a></div>
+      <div class="meta">${metaBits(x)}${when ? `<span>${when}</span>` : ""}</div>${watchBit(x)}
+      <div class="meta">Because you liked ${from}</div>
+      <div class="ctrls"><button class="btn primary" data-yadd="PLANNING">+ Watchlist</button>
+        <select data-yaddto aria-label="Add to another list"><option value="">Add to…</option>${addOpts}</select>
+        <button class="rm" data-yhide>${hid.includes(x.id) ? "Unhide" : "Hide"}</button></div></div></div>`;
+  }).join("")}</div>`;
+}
+async function addRec(id, status) {
+  const x = (recs || []).find(r => r.id === id); if (!x) return;
+  const { weight, from, ...media } = x;
+  await T.set(x.id, { status }, media);
+  T.refreshMedia([x.id]).catch(() => {});
+  say(`Added "${esc(x.title)}" to ${esc(T.LABELS[status])}.`);
+}
+$("out").addEventListener("click", ev => {
+  const row = ev.target.closest(".row.rec"); if (!row) return;
+  const id = Number(row.dataset.rec);
+  const add = ev.target.closest("[data-yadd]"); if (add) { addRec(id, add.dataset.yadd); return; }
+  if (ev.target.closest("[data-yhide]")) T.hideRec(id, !T.recsHidden().includes(id));
+});
+$("out").addEventListener("change", ev => {
+  const el = ev.target.closest("[data-yaddto]"); if (!el || !el.value) return;
+  addRec(Number(el.closest(".row.rec").dataset.rec), el.value);
+});
+
 /* ---------- page ---------- */
 function render() {
   renderAccount(); renderTabs();
   const [k, status] = view();
   renderPanels(k);
-  if (k === "stats") renderStats(); else if (k === "backup") renderBackup(); else if (k === "related") renderRelated(); else renderList(status);
+  if (k === "stats") renderStats(); else if (k === "backup") renderBackup(); else if (k === "related") renderRelated(); else if (k === "foryou") renderForYou(); else renderList(status);
 }
 T.onChange(() => { if (document.activeElement && document.activeElement.id === "f-text") { renderAccount(); renderTabs(); renderList(view()[1], false); } else render(); });
 window.addEventListener("hashchange", () => {
@@ -726,6 +879,7 @@ async function start() {
   loadSched();
   setTimeout(() => loadSequels(false), 1500);
   if (T.loadDubs) T.loadDubs();
+  if (T.loadMalScores) T.loadMalScores();
   if (T.linkCustom) T.linkCustom().then(n => { if (n) say(n === 1 ? "AniList now has 1 of your custom shows, so it was switched to a normal AniList entry." : `AniList now has ${n} of your custom shows, so they were switched to normal AniList entries.`); }).catch(() => {});
   // Plus a one-time fill-in of where-to-watch links for shows saved before those were added.
   const live = T.entries().filter(e => e.id > 0 && ((e.airStatus !== "FINISHED" && e.status !== "DROPPED") || !e.streams)).map(e => e.id);
