@@ -406,6 +406,36 @@
     schedCache = { at: Date.now(), data: season };
     return season;
   }
+  // The schedule's current and next seasons, for following shows from the tracker: [{ key, label, slot, shows }].
+  let seasonsCache = null;
+  async function loadSeasons() {
+    if (seasonsCache && Date.now() - seasonsCache.at < 10 * 60e3) return seasonsCache.data;
+    const idx = await (await fetch("/anime-schedule/data/index.json", { cache: "no-cache" })).json();
+    const out = [];
+    for (const slot of ["current", "next"]) {
+      if (!idx[slot]) continue;
+      try {
+        const d = await (await fetch(`/anime-schedule/data/seasons/${idx[slot].key}.json`, { cache: "no-cache" })).json();
+        out.push({ key: idx[slot].key, label: idx[slot].label, slot, shows: d.shows || [] });
+      } catch (e) { /* that season isn't built yet */ }
+    }
+    seasonsCache = { at: Date.now(), data: out };
+    return out;
+  }
+  // The schedule's per-season Follow lists (same keys and IDs the schedule page uses).
+  const scheduleId = s => s.id > 0 ? "al" + s.id : s.malId ? "mal" + s.malId : "t:" + s.title;
+  function followList(key) {
+    let list = store.get("watchlist:" + key, null);
+    if (list == null && key === "2027-winter") list = store.get("watchlist", []);  // the schedule's old single list
+    return list || [];
+  }
+  function isFollowing(key, id) { return followList(key).includes(id); }
+  function setFollowing(key, id, on) {
+    const list = followList(key).filter(x => x !== id);
+    if (on) list.push(id);
+    store.set("watchlist:" + key, list);
+    listeners.forEach(fn => fn());
+  }
   // "YYYY-MM-DDTHH:MM" or "YYYY-MM-DD" in CST -> milliseconds
   function cstMs(text) {
     const [d, t] = text.split("T"), [y, mo, da] = d.split("-").map(Number), [h, mi] = (t || "00:00").split(":").map(Number);
@@ -523,7 +553,7 @@
   function behind(e) { return e && e.aired != null ? Math.max(0, e.aired - (e.progress || 0)) : 0; }
 
   window.Tracker = {
-    STATUSES, LABELS, loadSchedule, nextRelease, countdown, whenText, findSequels, findRelated, relOf, dismissed, dismissSequel, undismiss, isCustom, addCustom, linkCustom, configured, loginUrl, finishLogin, logout, auth,
+    STATUSES, LABELS, loadSchedule, loadSeasons, scheduleId, isFollowing, setFollowing, nextRelease, countdown, whenText, findSequels, findRelated, relOf, dismissed, dismissSequel, undismiss, isCustom, addCustom, linkCustom, configured, loginUrl, finishLogin, logout, auth,
     entry, entries, set, remove, sync, pending, search, refreshMedia, behind,
     exportJson, importJson, importMalXml,
     onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); },
