@@ -179,6 +179,29 @@
     }, info.extra || {}));
   }
 
+  // Change a custom entry's details. A new MyAnimeList ID moves it to that ID (custom IDs are -malId)
+  // so it can switch to AniList later. Throws if another custom entry already uses that MAL ID.
+  async function editCustom(id, info, changes) {
+    id = Number(id);
+    const old = data.entries[id]; if (!old || !isCustom(old)) throw new Error("That custom entry isn't in your list anymore.");
+    const malId = info.malId || null;
+    let newId = id;
+    if (malId && malId !== old.malId) {
+      newId = -Number(malId);
+      if (data.entries[newId]) throw new Error("Another custom entry already uses that MyAnimeList ID.");
+      data.entries[newId] = Object.assign({}, old, { id: newId });
+      delete data.entries[id];
+    }
+    const wasMalUrl = !old.url || /myanimelist\.net\/anime\//.test(old.url);
+    const media = { title: info.title || old.title, episodes: info.episodes || null, duration: info.duration || null, format: info.format || null,
+      seasonYear: info.seasonYear || null, malId, url: wasMalUrl ? (malId ? `https://myanimelist.net/anime/${malId}` : null) : old.url };
+    const ch = Object.assign({}, changes || {});
+    if (ch.status === old.status) delete ch.status;
+    // A lower episode count can't leave progress past the end.
+    if (media.episodes && (old.progress || 0) > media.episodes && ch.status == null) ch.progress = media.episodes;
+    return set(newId, ch, media);
+  }
+
   // Custom entries that AniList has since added (matched by MAL id) become normal AniList entries,
   // keeping status, progress, score and rewatches. Returns how many were converted.
   async function linkCustom() {
@@ -553,7 +576,7 @@
   function behind(e) { return e && e.aired != null ? Math.max(0, e.aired - (e.progress || 0)) : 0; }
 
   window.Tracker = {
-    STATUSES, LABELS, loadSchedule, loadSeasons, scheduleId, isFollowing, setFollowing, nextRelease, countdown, whenText, findSequels, findRelated, relOf, dismissed, dismissSequel, undismiss, isCustom, addCustom, linkCustom, configured, loginUrl, finishLogin, logout, auth,
+    STATUSES, LABELS, loadSchedule, loadSeasons, scheduleId, isFollowing, setFollowing, nextRelease, countdown, whenText, findSequels, findRelated, relOf, dismissed, dismissSequel, undismiss, isCustom, addCustom, editCustom, linkCustom, configured, loginUrl, finishLogin, logout, auth,
     entry, entries, set, remove, sync, pending, search, refreshMedia, behind,
     exportJson, importJson, importMalXml,
     onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); },
