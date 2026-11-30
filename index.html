@@ -109,6 +109,7 @@ button:focus-visible,select:focus-visible,input:focus-visible,a:focus-visible{ou
 .form .wide{grid-column:1/-1}
 .tag{font-family:var(--mono);font-size:11px;text-transform:uppercase;letter-spacing:.05em;border:1px solid var(--line);color:var(--muted);padding:0 6px;border-radius:4px}
 .tag.seq{color:var(--accent);border-color:currentColor}
+.dub{color:var(--accent);font-weight:600}
 .chk{font-size:13px;color:var(--muted);display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
 .btn.on{border-color:var(--accent);color:var(--accent)}
 .muted-note{font-size:12.5px;color:var(--muted)}
@@ -172,7 +173,7 @@ footer{font-size:12.5px;color:var(--muted)}
 </div>
 
 <!-- Change the version below whenever core.js changes, so browsers fetch the new copy. -->
-<script src="core.js?v=2026-11-29i"></script>
+<script src="core.js?v=2026-11-30a"></script>
 <script>
 const T = window.Tracker;
 const $ = id => document.getElementById(id);
@@ -248,10 +249,18 @@ function resultRow(m) {
     <div><div class="t"><a href="${esc(m.url)}" target="_blank" rel="noopener">${esc(m.title)}</a></div>
     <div class="meta">${metaBits(m)}</div><div class="ctrls">${addSelect(m)}</div></div></div>`;
 }
+// English dub: from AniList's English voice actors, or announced on this season's schedule.
+function dubBit(m) {
+  const s = sched && m.id ? sched.get(m.id) : null;
+  if (m.dub) return `<span class="dub">English dub</span>`;
+  if (s && s.dub) return `<span class="dub">English dub announced</span>`;
+  if (m.dub === false && !m.dubUnknown) return `<span>No English dub</span>`;
+  return "";
+}
 function metaBits(m) {
   return [FORMAT[m.format] || m.format, m.season ? `${cap(m.season)} ${m.seasonYear}` : m.seasonYear,
           m.episodes ? `${m.episodes} ep${m.episodes === 1 ? "" : "s"}${m.duration ? ` · ${m.duration} min` : ""}` : null,
-          m.studio].filter(Boolean).map(x => `<span>${esc(x)}</span>`).join("");
+          m.studio].filter(Boolean).map(x => `<span>${esc(x)}</span>`).join("") + dubBit(m);
 }
 
 /* ---------- custom entries ---------- */
@@ -677,6 +686,7 @@ async function start() {
   // Refresh episode counts and airing info for shows still airing or not out yet.
   loadSched();
   setTimeout(() => loadSequels(false), 1500);
+  if (T.refreshDubs) setTimeout(() => T.refreshDubs().catch(() => {}), 4000);
   if (T.linkCustom) T.linkCustom().then(n => { if (n) say(n === 1 ? "AniList now has 1 of your custom shows, so it was switched to a normal AniList entry." : `AniList now has ${n} of your custom shows, so they were switched to normal AniList entries.`); }).catch(() => {});
   const live = T.entries().filter(e => e.id > 0 && e.airStatus !== "FINISHED" && e.status !== "DROPPED").map(e => e.id);
   if (live.length) T.refreshMedia(live).catch(() => {});
