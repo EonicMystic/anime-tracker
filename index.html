@@ -204,7 +204,7 @@ footer{font-size:12.5px;color:var(--muted)}
 </div>
 
 <!-- Change the version below whenever core.js changes, so browsers fetch the new copy. -->
-<script src="core.js?v=2026-11-30d"></script>
+<script src="core.js?v=2026-11-30e"></script>
 <script>
 const T = window.Tracker;
 const $ = id => document.getElementById(id);
@@ -467,7 +467,7 @@ function sorted(list) {
 // when the total isn't known yet.
 /* ---------- finish-by estimates and filler ---------- */
 let pace = prefs.get("pace", 2), skipFiller = prefs.get("skipFiller", false);
-const fillerBusy = new Set();
+const fillerBusy = new Map();  // show id -> progress text while its filler guide loads
 const isDone = e => ["FINISHED", "CANCELLED"].includes(e.airStatus);
 const fillerOf = e => e.malId && T.cachedFiller ? T.cachedFiller(e.malId) : null;
 const skippable = (f, n) => !!f && (f.filler.includes(n) || f.recap.includes(n));
@@ -500,7 +500,7 @@ function finishLine(e) {
 function fillerLine(e) {
   if (!longShow(e) || e.status === "COMPLETED" || e.status === "DROPPED") return "";
   const f = fillerOf(e);
-  if (!f) return `<div class="meta"><button class="linkbtn sm" data-act="filler" ${fillerBusy.has(e.id) ? "disabled" : ""}>${fillerBusy.has(e.id) ? "Loading filler guide…" : "Show filler guide"}</button></div>`;
+  if (!f) return `<div class="meta"><button class="linkbtn sm" data-act="filler" ${fillerBusy.has(e.id) ? "disabled" : ""}>${fillerBusy.has(e.id) ? esc(fillerBusy.get(e.id)) : "Show filler guide"}</button></div>`;
   if (!f.filler.length && !f.recap.length) return `<div class="meta fg">MyAnimeList doesn't list any filler for this show.</div>`;
   const p = e.progress || 0, ahead = f.filler.filter(n => n > p), recaps = f.recap.filter(n => n > p);
   if (!ahead.length && !recaps.length) return `<div class="meta fg">No filler left ahead of you (${f.filler.length} filler episodes in total).</div>`;
@@ -553,8 +553,11 @@ $("out").addEventListener("click", async ev => {
     await T.set(id, { progress: n });
   }
   if (b.dataset.act === "filler") {
-    fillerBusy.add(id); render();
-    try { await T.fillerFor(e.malId, isDone(e)); } catch (err) { say(esc(err.message || "The filler guide couldn't be loaded."), true); }
+    if (fillerBusy.has(id)) return;
+    const show = t => { fillerBusy.set(id, t); const btn = document.querySelector(`.row[data-id="${id}"] [data-act=filler]`); if (btn) btn.textContent = t; };
+    fillerBusy.set(id, "Loading filler guide…"); render();
+    try { await T.fillerFor(e.malId, isDone(e), (pg, last) => show(last ? `Loading filler guide… ${Math.min(100, Math.round(pg / last * 100))}%` : `Loading filler guide… page ${pg}`)); }
+    catch (err) { say(esc(err.message || "The filler guide couldn't be loaded."), true); }
     fillerBusy.delete(id); render(); return;
   }
   if (b.dataset.act === "minus") await T.set(id, { progress: (e.progress || 0) - 1 });
