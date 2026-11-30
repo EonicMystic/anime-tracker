@@ -125,7 +125,7 @@
   }
 
   const MEDIA = `id idMal title { english romaji } coverImage { medium large } episodes duration format season seasonYear status
-    genres studios(isMain: true) { nodes { name } } nextAiringEpisode { episode airingAt } siteUrl`;
+    genres studios(isMain: true) { nodes { name } } nextAiringEpisode { episode airingAt } siteUrl externalLinks { site type url }`;
 
   function mediaInfo(m) {
     return {
@@ -144,6 +144,9 @@
       studio: m.studios && m.studios.nodes && m.studios.nodes[0] ? m.studios.nodes[0].name : null,
       url: m.siteUrl || `https://anilist.co/anime/${m.id}`,
       malId: m.idMal || null,
+      // Streaming links AniList lists: [{ site, url }].
+      streams: (m.externalLinks || []).filter(l => l.type === "STREAMING" && l.site)
+        .filter((l, i, a) => a.findIndex(x => x.site === l.site) === i).map(l => ({ site: l.site, url: l.url })),
     };
   }
 
