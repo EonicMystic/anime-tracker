@@ -147,9 +147,34 @@
     };
   }
 
+  // English dub: AniList has no dub flag, but it lists English voice actors for the main characters of dubbed shows.
+  const DUB = `characters(role: MAIN, perPage: 4) { edges { voiceActors(language: ENGLISH) { id } } }`;
+  function dubInfo(m) {
+    const edges = m.characters && m.characters.edges;
+    if (!edges || !edges.length) return {};  // no characters listed: can't tell
+    return { dub: edges.some(e => e.voiceActors && e.voiceActors.length > 0), dubAt: Date.now() };
+  }
   async function search(q) {
-    const d = await gql(`query ($q: String) { Page(perPage: 20) { media(search: $q, type: ANIME, sort: SEARCH_MATCH, isAdult: false) { ${MEDIA} } } }`, { q });
-    return d.Page.media.map(m => ({ id: m.id, ...mediaInfo(m) }));
+    const d = await gql(`query ($q: String) { Page(perPage: 20) { media(search: $q, type: ANIME, sort: SEARCH_MATCH, isAdult: false) { ${MEDIA} ${DUB} } } }`, { q });
+    return d.Page.media.map(m => ({ id: m.id, ...mediaInfo(m), ...dubInfo(m) }));
+  }
+  // Check English dubs for shows in your list: once for shows not checked yet, and again weekly
+  // for shows without a dub, since dubs get added later. Doesn't count as a change to sync.
+  let dubBusy = false;
+  async function refreshDubs() {
+    if (dubBusy) return 0; dubBusy = true;
+    try {
+      const week = 7 * 24 * 3600e3, now = Date.now();
+      const ids = entries().filter(e => e.id > 0 && (e.dub == null || (e.dub === false && now - (e.dubAt || 0) > week))).map(e => e.id);
+      let found = 0;
+      for (let i = 0; i < ids.length; i += 25) {
+        const d = await gql(`query ($ids: [Int]) { Page(perPage: 25) { media(id_in: $ids, type: ANIME) { id ${DUB} } } }`, { ids: ids.slice(i, i + 25) });
+        d.Page.media.forEach(m => { const e = data.entries[m.id]; if (!e) return; const x = dubInfo(m); Object.assign(e, x.dub == null ? { dub: false, dubAt: now, dubUnknown: true } : x); if (x.dub) found++; });
+        save();
+        if (i + 25 < ids.length) await sleep(1500);
+      }
+      return found;
+    } finally { dubBusy = false; }
   }
 
   // Refresh cover, episode counts and airing info for the given shows (public data, no login needed).
@@ -577,7 +602,7 @@
 
   window.Tracker = {
     STATUSES, LABELS, loadSchedule, loadSeasons, scheduleId, isFollowing, setFollowing, nextRelease, countdown, whenText, findSequels, findRelated, relOf, dismissed, dismissSequel, undismiss, isCustom, addCustom, editCustom, linkCustom, configured, loginUrl, finishLogin, logout, auth,
-    entry, entries, set, remove, sync, pending, search, refreshMedia, behind,
+    entry, entries, set, remove, sync, pending, search, refreshMedia, refreshDubs, behind,
     exportJson, importJson, importMalXml,
     onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); },
     onError(fn) { errorListeners.add(fn); return () => errorListeners.delete(fn); },
