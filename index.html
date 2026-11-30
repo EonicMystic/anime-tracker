@@ -110,6 +110,7 @@ button:focus-visible,select:focus-visible,input:focus-visible,a:focus-visible{ou
 .tag{font-family:var(--mono);font-size:11px;text-transform:uppercase;letter-spacing:.05em;border:1px solid var(--line);color:var(--muted);padding:0 6px;border-radius:4px}
 .tag.seq{color:var(--accent);border-color:currentColor}
 .dub{color:var(--accent);font-weight:600}
+.left{font-family:var(--mono);font-size:11px;text-transform:uppercase;letter-spacing:.05em;border:1px solid var(--line);color:var(--muted);padding:0 6px;border-radius:4px}
 .where{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin-top:3px;font-size:12.5px;color:var(--muted)}
 .where .svc{display:inline-flex;align-items:center;gap:5px;font-weight:600;color:var(--ink)}
 .where .svc i{width:8px;height:8px;border-radius:50%;display:inline-block}
@@ -413,7 +414,7 @@ function renderToolbar(status) {
   const opt = (v, l, cur) => `<option value="${esc(v)}" ${String(cur) === String(v) ? "selected" : ""}>${esc(l)}</option>`;
   $("toolbar").innerHTML = `
     <input id="f-text" type="search" placeholder="Find in this list" value="${esc(filt.text)}" aria-label="Find in this list">
-    <select id="f-sort" aria-label="Sort">${[["updated", "Recently updated"], ["title", "Title"], ["score", "Score"], ["progress", "Progress"], ["year", "Year"], ["new", "New episodes first"], ["next", "Next episode soonest"]].map(([v, l]) => opt(v, "Sort: " + l, filt.sort)).join("")}</select>
+    <select id="f-sort" aria-label="Sort">${[["updated", "Recently updated"], ["title", "Title"], ["score", "Score"], ["progress", "Progress"], ["year", "Year"], ["new", "Most episodes to watch"], ["next", "Next episode soonest"]].map(([v, l]) => opt(v, "Sort: " + l, filt.sort)).join("")}</select>
     <select id="f-format" aria-label="Format">${opt("", "All formats", filt.format)}${formats.map(f => opt(f, FORMAT[f] || f, filt.format)).join("")}${list.some(e => T.isCustom(e)) || filt.format === "custom" ? opt("custom", "Custom entries only", filt.format) : ""}</select>
     <select id="f-year" aria-label="Year">${opt("", "All years", filt.year)}${years.map(y => opt(y, y, filt.year)).join("")}</select>
     <select id="f-genre" aria-label="Genre">${opt("", "All genres", filt.genre)}${genres.map(g => opt(g, g, filt.genre)).join("")}</select>`;
@@ -445,7 +446,7 @@ function entryRow(e) {
   const total = e.episodes || "?";
   return `<div class="row" data-id="${e.id}">${e.cover ? `<img src="${esc(e.cover)}" alt="" loading="lazy" onerror="this.removeAttribute('src');this.onerror=null">` : `<div class="ph"></div>`}
   <div><div class="t">${e.url || e.id > 0 ? `<a href="${esc(e.url || `https://anilist.co/anime/${e.id}`)}" target="_blank" rel="noopener">${esc(e.title)}</a>` : esc(e.title)}</div>
-    <div class="meta">${T.isCustom && T.isCustom(e) ? `<span class="tag" title="Not on AniList; saved in this browser only">Custom</span>` : ""}${metaBits(e)}${nb ? `<span class="new">${nb} new episode${nb === 1 ? "" : "s"}</span>` : ""}${e.synced === false && T.auth() ? `<span>Waiting to sync</span>` : ""}</div>${watchBit(e)}
+    <div class="meta">${T.isCustom && T.isCustom(e) ? `<span class="tag" title="Not on AniList; saved in this browser only">Custom</span>` : ""}${metaBits(e)}${nb ? (["FINISHED", "CANCELLED"].includes(e.airStatus) ? `<span class="left">${nb} episode${nb === 1 ? "" : "s"} left</span>` : `<span class="new">${nb} new episode${nb === 1 ? "" : "s"}</span>`) : ""}${e.synced === false && T.auth() ? `<span>Waiting to sync</span>` : ""}</div>${watchBit(e)}
     ${nx ? `<div class="meta nx">Next: ${nx.ep ? `Ep ${nx.ep} · ` : ""}${nx.est ? "≈ " : ""}${T.whenText(nx.at)} · <span class="cd ${nx.at <= Date.now() ? "out" : ""}" data-at="${nx.at}">${T.countdown(nx.at)}</span></div>` : ""}
     <div class="ctrls">
       <span class="prog"><button data-act="minus" aria-label="One episode fewer" ${!e.progress ? "disabled" : ""}>−</button>${epSelect(e)}<span class="of">/ ${total}</span><button data-act="plus" aria-label="Mark next episode watched" ${e.episodes && e.progress >= e.episodes ? "disabled" : ""}>+</button></span>
