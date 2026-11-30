@@ -169,11 +169,11 @@ footer{font-size:12.5px;color:var(--muted)}
   <div class="toolbar" id="toolbar"></div>
   <main id="out"></main>
 
-  <footer>Anime data from <a href="https://anilist.co" target="_blank" rel="noopener">AniList</a>. Vibe coded with Claude. Without logging in, your list is saved in this browser only.</footer>
+  <footer>Anime data from <a href="https://anilist.co" target="_blank" rel="noopener">AniList</a>. English dub info from <a href="https://github.com/MAL-Dubs/MAL-Dubs" target="_blank" rel="noopener">MAL-Dubs</a>. Vibe coded with Claude. Without logging in, your list is saved in this browser only.</footer>
 </div>
 
 <!-- Change the version below whenever core.js changes, so browsers fetch the new copy. -->
-<script src="core.js?v=2026-11-30a"></script>
+<script src="core.js?v=2026-11-30b"></script>
 <script>
 const T = window.Tracker;
 const $ = id => document.getElementById(id);
@@ -249,12 +249,14 @@ function resultRow(m) {
     <div><div class="t"><a href="${esc(m.url)}" target="_blank" rel="noopener">${esc(m.title)}</a></div>
     <div class="meta">${metaBits(m)}</div><div class="ctrls">${addSelect(m)}</div></div></div>`;
 }
-// English dub: from AniList's English voice actors, or announced on this season's schedule.
+// English dub: from the MAL-Dubs list (by MyAnimeList ID), or announced on this season's schedule.
 function dubBit(m) {
+  const st = T.dubStatus ? T.dubStatus(m.malId) : null;
   const s = sched && m.id ? sched.get(m.id) : null;
-  if (m.dub) return `<span class="dub">English dub</span>`;
+  if (st === "dub") return `<span class="dub">English dub</span>`;
+  if (st === "partial") return `<span class="dub">English dub (still coming out)</span>`;
   if (s && s.dub) return `<span class="dub">English dub announced</span>`;
-  if (m.dub === false && !m.dubUnknown) return `<span>No English dub</span>`;
+  if (st === "none") return `<span>No English dub</span>`;
   return "";
 }
 function metaBits(m) {
@@ -686,7 +688,7 @@ async function start() {
   // Refresh episode counts and airing info for shows still airing or not out yet.
   loadSched();
   setTimeout(() => loadSequels(false), 1500);
-  if (T.refreshDubs) setTimeout(() => T.refreshDubs().catch(() => {}), 4000);
+  if (T.loadDubs) T.loadDubs();
   if (T.linkCustom) T.linkCustom().then(n => { if (n) say(n === 1 ? "AniList now has 1 of your custom shows, so it was switched to a normal AniList entry." : `AniList now has ${n} of your custom shows, so they were switched to normal AniList entries.`); }).catch(() => {});
   const live = T.entries().filter(e => e.id > 0 && e.airStatus !== "FINISHED" && e.status !== "DROPPED").map(e => e.id);
   if (live.length) T.refreshMedia(live).catch(() => {});
