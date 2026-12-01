@@ -151,32 +151,49 @@
   }
 
   /* ---------- English dubs ----------
-   * From the MAL-Dubs project (github.com/MAL-Dubs/MAL-Dubs, AGPL-3.0), a community list of every anime
-   * with an English dub by MyAnimeList ID. Fetched as-is and cached in this browser for a day. */
+   * Three sources, any of which counts:
+   * 1. MAL-Dubs (github.com/MAL-Dubs/MAL-Dubs, AGPL-3.0), a community list of every anime with an English dub by
+   *    MyAnimeList ID. Fetched as-is and cached in this browser for a day. It can lag behind new dubs by a while.
+   * 2. The anime schedule's own data (from AnimeSchedule.net): shows this season and next with a dub announced.
+   * 3. dubs-extra.json next to this file: dubs checked by hand that the other two miss (add MAL IDs there). */
   const DUB_URL = "https://raw.githubusercontent.com/MAL-Dubs/MAL-Dubs/main/data/dubInfo.json", DUB_KEY = "tracker:dubs";
+  const DUB_EXTRA_URL = "/anime-tracker/dubs-extra.json";
   let dubSets = null, dubLoading = null;
-  function setDubs(d) { dubSets = { dubbed: new Set(d.dubbed || []), incomplete: new Set(d.incomplete || []) }; }
+  function setDubs(d) { dubSets = { dubbed: new Set(d.dubbed || []), incomplete: new Set(d.incomplete || []), extra: new Set(d.extra || []), extraPartial: new Set(d.extraPartial || []) }; }
   { const c = store.get(DUB_KEY, null); if (c && c.dubbed) setDubs(c); }
   async function loadDubs() {
     const c = store.get(DUB_KEY, null);
-    if (c && c.dubbed && Date.now() - c.at < 24 * 3600e3) return true;
+    if (c && c.dubbed && c.v === 2 && Date.now() - c.at < 24 * 3600e3) return true;
     if (dubLoading) return dubLoading;
     dubLoading = (async () => {
+      const out = { v: 2, at: Date.now(), dubbed: c ? c.dubbed : [], incomplete: c ? c.incomplete || [] : [], extra: [], extraPartial: [] };
+      let ok = !!(c && c.dubbed);
       try {
         const d = await (await fetch(DUB_URL, { cache: "no-cache" })).json();
-        if (!Array.isArray(d.dubbed)) return !!dubSets;
-        store.set(DUB_KEY, { at: Date.now(), dubbed: d.dubbed, incomplete: d.incomplete || [] });
-        setDubs(d); listeners.forEach(fn => fn());
-        return true;
-      } catch (e) { return !!dubSets; } finally { dubLoading = null; }
-    })();
+        if (Array.isArray(d.dubbed)) { out.dubbed = d.dubbed; out.incomplete = d.incomplete || []; ok = true; }
+      } catch (e) { /* keep the copy we have */ }
+      try {
+        const x = await (await fetch(DUB_EXTRA_URL, { cache: "no-cache" })).json();
+        out.extra.push(...(x.dubbed || [])); out.extraPartial.push(...(x.incomplete || []));
+      } catch (e) { /* optional file */ }
+      try {
+        // The schedule marks a dub once it's announced, sometimes days or weeks before MAL-Dubs has it.
+        for (const se of await loadSeasons()) for (const sh of se.shows) if (sh.dub && sh.malId) out.extraPartial.push(Number(sh.malId));
+        ok = true;
+      } catch (e) { /* schedule not built */ }
+      if (!ok) return !!dubSets;
+      store.set(DUB_KEY, out); setDubs(out); listeners.forEach(fn => fn());
+      return true;
+    })().finally(() => { dubLoading = null; });
     return dubLoading;
   }
-  // "dub" (English dub), "partial" (dub still coming out), "none", or null when unknown (no MAL ID or list not loaded).
+  // "dub" (English dub), "partial" (dub announced or still coming out), "none", or null when unknown (no MAL ID or lists not loaded).
   function dubStatus(malId) {
     if (!dubSets || !malId) return null;
     malId = Number(malId);
-    return dubSets.incomplete.has(malId) ? "partial" : dubSets.dubbed.has(malId) ? "dub" : "none";
+    if (dubSets.dubbed.has(malId) || dubSets.extra.has(malId)) return dubSets.incomplete.has(malId) ? "partial" : "dub";
+    if (dubSets.incomplete.has(malId) || dubSets.extraPartial.has(malId)) return "partial";
+    return "none";
   }
   async function search(q) {
     const d = await gql(`query ($q: String) { Page(perPage: 20) { media(search: $q, type: ANIME, sort: SEARCH_MATCH, isAdult: false) { ${MEDIA} } } }`, { q });
