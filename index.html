@@ -205,7 +205,7 @@ footer{font-size:12.5px;color:var(--muted)}
 </div>
 
 <!-- Change the version below whenever core.js changes, so browsers fetch the new copy. -->
-<script src="core.js?v=2026-11-30f"></script>
+<script src="core.js?v=2026-12-01a"></script>
 <script>
 const T = window.Tracker;
 const $ = id => document.getElementById(id);
@@ -305,9 +305,9 @@ function dubBit(m) {
   const st = T.dubStatus ? T.dubStatus(m.malId) : null;
   const s = sched && m.id ? sched.get(m.id) : null;
   if (st === "dub") return `<span class="dub">English dub</span>`;
-  if (st === "partial") return `<span class="dub">English dub (still coming out)</span>`;
   if (s && s.dub) return `<span class="dub">English dub announced</span>`;
-  if (st === "none") return `<span>No English dub</span>`;
+  if (st === "partial") return `<span class="dub">English dub (still coming out)</span>`;
+  if (st === "none") return `<span>No English dub listed</span>`;
   return "";
 }
 function metaBits(m) {
