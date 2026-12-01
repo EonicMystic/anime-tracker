@@ -160,11 +160,12 @@ button:focus-visible,select:focus-visible,input:focus-visible,a:focus-visible{ou
 #panels{display:grid;gap:14px}
 footer{font-size:12.5px;color:var(--muted)}
 @media (max-width:480px){.bar{grid-template-columns:70px minmax(0,1fr) 34px}}
+.bingebar{display:flex;justify-content:flex-end;margin:0 0 8px}
 </style>
 </head>
 <body>
 <div class="wrap">
-  <nav class="appnav" aria-label="Sites"><a class="home" href="/">← Blake's Sites</a><a href="/anime-schedule/">Schedule</a><a href="/anime-tracker/" aria-current="page">Tracker</a><a href="/anime-watch-order/">Watch Order</a></nav>
+  <nav class="appnav" aria-label="Sites"><a class="home" href="/">← Blake's Sites</a><a href="/anime-schedule/">Schedule</a><a href="/anime-tracker/" aria-current="page">Tracker</a><a href="/anime-watch-order/">Watch Order</a><a href="/anime-binge-calculator/">Binge</a></nav>
   <header>
     <div class="eyebrow">Anime tracker</div>
     <h1>Anime Tracker</h1>
@@ -531,6 +532,11 @@ function entryRow(e) {
       ${T.isCustom && T.isCustom(e) ? `<button class="rm" data-act="edit">Edit</button>` : ""}<button class="rm ${confirmId === e.id ? "confirm" : ""}" data-act="remove">${confirmId === e.id ? "Tap again to remove" : "Remove"}</button>
     </div></div></div>`;
 }
+// Send shows to the Binge Calculator (same site, so it's handed over in this browser's storage).
+function planBinge(name, ids) {
+  try { localStorage.setItem("binge:incoming", JSON.stringify({ name, ids, at: Date.now() })); } catch (e) {}
+  location.href = "/anime-binge-calculator/#incoming";
+}
 function renderList(status, withToolbar = true) {
   if (withToolbar) renderToolbar(status);
   const q = (filt.text || "").toLowerCase();
@@ -540,10 +546,15 @@ function renderList(status, withToolbar = true) {
     && (!filt.genre || (e.genres || []).includes(filt.genre)) && (!q || (e.title || "").toLowerCase().includes(q) || (e.romaji || "").toLowerCase().includes(q)));
   const label = status === "ALL" ? "your list" : T.LABELS[status];
   const all = T.entries().filter(inList).length;
-  $("out").innerHTML = list.length ? `<div class="list">${sorted(list).map(entryRow).join("")}</div>`
+  // Binge whatever's left in this list (not in Completed or Dropped).
+  const bingeable = sorted(list).filter(e => e.id > 0 && !["COMPLETED", "DROPPED"].includes(e.status));
+  const bingeBar = bingeable.length ? `<div class="bingebar"><button class="btn sm" id="bingeList" type="button">Plan a binge with ${bingeable.length === 1 ? "this show" : `these ${bingeable.length} shows`}</button></div>` : "";
+  window.bingeIds = bingeable.map(e => e.id); window.bingeName = status === "ALL" ? "My list binge" : `${T.LABELS[status]} binge`;
+  $("out").innerHTML = list.length ? `${bingeBar}<div class="list">${sorted(list).map(entryRow).join("")}</div>`
     : `<div class="list"><div class="empty">${all ? "Nothing in this list matches the filters." : `Nothing in ${label} yet. Search above to add a show.`}</div></div>`;
 }
 $("out").addEventListener("click", async ev => {
+  if (ev.target.id === "bingeList") { planBinge(window.bingeName, window.bingeIds || []); return; }
   const b = ev.target.closest("[data-act]"); if (!b || b.tagName === "SELECT" || b.tagName === "INPUT") return;
   const id = Number(b.closest(".row").dataset.id), e = T.entry(id); if (!e) return;
   if (b.dataset.act === "plus") {
