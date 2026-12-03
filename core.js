@@ -482,7 +482,7 @@
     if (seasonsCache && Date.now() - seasonsCache.at < 10 * 60e3) return seasonsCache.data;
     const idx = await (await fetch("/anime-schedule/data/index.json", { cache: "no-cache" })).json();
     const out = [];
-    for (const slot of ["current", "next"]) {
+    for (const slot of ["current", "next", "later"]) {
       if (!idx[slot]) continue;
       try {
         const d = await (await fetch(`/anime-schedule/data/seasons/${idx[slot].key}.json`, { cache: "no-cache" })).json();
