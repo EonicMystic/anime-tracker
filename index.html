@@ -86,6 +86,7 @@ button:focus-visible,select:focus-visible,input:focus-visible,a:focus-visible{ou
 .t a{color:inherit;text-decoration:none}
 .t a:hover{text-decoration:underline}
 .meta{display:flex;flex-wrap:wrap;gap:4px 10px;margin-top:2px;font-size:12.5px;color:var(--muted)}
+.where a{color:inherit}
 .new{font-family:var(--mono);font-size:11px;text-transform:uppercase;letter-spacing:.05em;background:var(--good-soft);color:var(--good);padding:1px 6px;border-radius:4px}
 .ctrls{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}
 .prog{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:999px;overflow:hidden}
@@ -371,7 +372,7 @@ async function loadSched() {
     const season = await T.loadSchedule(); if (!season) return;
     sched = new Map();
     season.shows.forEach(s => { if (s.id > 0) sched.set(s.id, s); else if (s.malId) sched.set(-s.malId, s); });
-    sched.label = season.label;
+    sched.label = season.label; sched.svc = season.services || {};
     render();
   } catch (e) { /* schedule not reachable: countdowns just don't show */ }
 }
@@ -461,7 +462,7 @@ function sorted(list) {
   const by = { updated: (a, b) => b.updatedAt - a.updatedAt, title: (a, b) => t(a).localeCompare(t(b)),
     score: (a, b) => (b.score || 0) - (a.score || 0) || t(a).localeCompare(t(b)),
     progress: (a, b) => (b.progress || 0) - (a.progress || 0), year: (a, b) => (b.seasonYear || 0) - (a.seasonYear || 0) || t(a).localeCompare(t(b)),
-    new: (a, b) => T.behind(b) - T.behind(a) || b.updatedAt - a.updatedAt,
+    new: (a, b) => newEps(b) - newEps(a) || b.updatedAt - a.updatedAt,
     next: (a, b) => { const x = nextFor(a), y = nextFor(b); return (x ? x.at : Infinity) - (y ? y.at : Infinity) || t(a).localeCompare(t(b)); } };
   return list.sort(by[filt.sort] || by.updated);
 }
@@ -517,13 +518,30 @@ function epSelect(e) {
   for (let i = 0; i <= max; i++) o += `<option value="${i}"${i === p ? " selected" : ""}>${i}${f && f.filler.includes(i) ? " · filler" : f && f.recap.includes(i) ? " · recap" : ""}</option>`;
   return `<select class="epsel" data-act="progress" aria-label="Watched through episode">${o}</select>`;
 }
+// Episodes out in the US so far for a show on this season's schedule (its US release times), or null if the
+// schedule doesn't have it. The plain count from AniList follows Japan's broadcast, which can be ahead of the US.
+function usAired(e) {
+  const s = sched && sched.get(e.id); if (!s || !T.nextRelease) return null;
+  if (s.premiere && new Date(s.premiere + "T23:59:00-06:00") > new Date() && !(s.upcoming || []).length) return 0;
+  const n = T.nextRelease(s);
+  if (n && n.ep) return n.out ? n.ep : n.ep - 1;
+  if (!n && ["FINISHED", "CANCELLED"].includes(s.status)) return s.episodes || s.aired || null;
+  return null;
+}
+function newEps(e) { const us = usAired(e); return us != null ? Math.max(0, us - (e.progress || 0)) : T.behind(e); }
+// Where a show streams in the US, from the schedule: "on Crunchyroll" (a link when the schedule has one).
+function onWhere(e) {
+  const s = sched && sched.get(e.id); if (!s || !(s.services || []).length || !sched.svc) return "";
+  return " on " + s.services.slice(0, 2).map(k => { const n = (sched.svc[k] || {}).name || k, u = (s.links || {})[k];
+    return u && /^https?:\/\//.test(u) ? `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(n)}</a>` : esc(n); }).join(" & ");
+}
 function entryRow(e) {
-  const nb = T.behind(e);
+  const nb = newEps(e);
   const nx = ["CURRENT", "REPEATING", "PLANNING"].includes(e.status) ? nextFor(e) : null;
   const total = e.episodes || "?";
   return `<div class="row" data-id="${e.id}">${e.cover ? `<img src="${esc(e.cover)}" alt="" loading="lazy" onerror="this.removeAttribute('src');this.onerror=null">` : `<div class="ph"></div>`}
   <div><div class="t">${e.url || e.id > 0 ? `<a href="${esc(e.url || `https://anilist.co/anime/${e.id}`)}" target="_blank" rel="noopener">${esc(e.title)}</a>` : esc(e.title)}</div>
-    <div class="meta">${T.isCustom && T.isCustom(e) ? `<span class="tag" title="Not on AniList; saved in this browser only">Custom</span>` : ""}${metaBits(e)}${nb ? (["FINISHED", "CANCELLED"].includes(e.airStatus) ? (finishLine(e) ? "" : `<span class="left">${nb} episode${nb === 1 ? "" : "s"} left</span>`) : `<span class="new">${nb} new episode${nb === 1 ? "" : "s"}</span>`) : ""}${e.synced === false && T.auth() ? `<span>Waiting to sync</span>` : ""}</div>${watchBit(e)}
+    <div class="meta">${T.isCustom && T.isCustom(e) ? `<span class="tag" title="Not on AniList; saved in this browser only">Custom</span>` : ""}${metaBits(e)}${nb ? (["FINISHED", "CANCELLED"].includes(e.airStatus) ? (finishLine(e) ? "" : `<span class="left">${nb} episode${nb === 1 ? "" : "s"} left</span>`) : `<span class="new">${nb} new episode${nb === 1 ? "" : "s"}</span>${onWhere(e) ? `<span class="where">Out${onWhere(e)}</span>` : ""}`) : ""}${e.synced === false && T.auth() ? `<span>Waiting to sync</span>` : ""}</div>${watchBit(e)}
     ${nx ? `<div class="meta nx">Next: ${nx.ep ? `Ep ${nx.ep} · ` : ""}${nx.est ? "≈ " : ""}${T.whenText(nx.at)} · <span class="cd ${nx.at <= Date.now() ? "out" : ""}" data-at="${nx.at}">${T.countdown(nx.at)}</span></div>` : ""}${finishLine(e)}${fillerLine(e)}
     <div class="ctrls">
       <span class="prog"><button data-act="minus" aria-label="One episode fewer" ${!e.progress ? "disabled" : ""}>−</button>${epSelect(e)}<span class="of">/ ${total}</span><button data-act="plus" aria-label="Mark next episode watched" ${e.episodes && e.progress >= e.episodes ? "disabled" : ""}>+</button></span>
