@@ -17,8 +17,12 @@
   const LIST_KEY = "tracker:list";
   const AUTH_KEY = "tracker:auth";
 
-  const STATUSES = ["CURRENT", "REPEATING", "PLANNING", "COMPLETED", "PAUSED", "DROPPED"];
-  const LABELS = { CURRENT: "Watching", REPEATING: "Rewatching", PLANNING: "Watchlist", COMPLETED: "Completed", PAUSED: "Paused", DROPPED: "Dropped" };
+  const STATUSES = ["CURRENT", "REPEATING", "PLANNING", "COMPLETED", "PAUSED", "RETRY", "DROPPED"];
+  const LABELS = { CURRENT: "Watching", REPEATING: "Rewatching", PLANNING: "Watchlist", COMPLETED: "Completed", PAUSED: "Paused", RETRY: "Second chance", DROPPED: "Dropped" };
+  // Statuses only this site has, and the AniList / MyAnimeList status each one syncs as. The real one is kept here:
+  // "Second chance" (shows you stopped but want to try again) shows as Paused / On-Hold on AniList and MyAnimeList.
+  const SYNC_AS = { RETRY: "PAUSED" };
+  const syncStatus = s => SYNC_AS[s] || s;
 
   const store = {
     get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
@@ -109,7 +113,7 @@
       chunk.forEach((e, k) => {
         defs.push(`$m${k}: Int, $s${k}: MediaListStatus, $p${k}: Int, $r${k}: Int, $x${k}: Int`);
         ops.push(`e${k}: SaveMediaListEntry(mediaId: $m${k}, status: $s${k}, progress: $p${k}, scoreRaw: $r${k}, repeat: $x${k}) { id }`);
-        Object.assign(vars, { ["m" + k]: e.id, ["s" + k]: e.status, ["p" + k]: e.progress || 0, ["r" + k]: Math.round((e.score || 0) * 10), ["x" + k]: e.repeat || 0 });
+        Object.assign(vars, { ["m" + k]: e.id, ["s" + k]: syncStatus(e.status), ["p" + k]: e.progress || 0, ["r" + k]: Math.round((e.score || 0) * 10), ["x" + k]: e.repeat || 0 });
       });
       const d = await gql(`mutation (${defs.join(", ")}) { ${ops.join(" ")} }`, vars, true);
       chunk.forEach((e, k) => {
@@ -318,7 +322,7 @@
   async function pushEntry(e) {
     const d = await gql(`mutation ($mediaId: Int, $status: MediaListStatus, $progress: Int, $scoreRaw: Int, $repeat: Int) {
       SaveMediaListEntry(mediaId: $mediaId, status: $status, progress: $progress, scoreRaw: $scoreRaw, repeat: $repeat) { id updatedAt } }`,
-      { mediaId: e.id, status: e.status, progress: e.progress || 0, scoreRaw: Math.round((e.score || 0) * 10), repeat: e.repeat || 0 }, true);
+      { mediaId: e.id, status: syncStatus(e.status), progress: e.progress || 0, scoreRaw: Math.round((e.score || 0) * 10), repeat: e.repeat || 0 }, true);
     const cur = data.entries[e.id];
     if (cur && cur.updatedAt === e.updatedAt) { cur.synced = true; cur.listId = d.SaveMediaListEntry.id; save(); }
   }
@@ -358,7 +362,8 @@
         if (del && !del.synced && del.at > r.updatedAt * 1000) { del.listId = r.id; await pushDelete(Number(mid)); continue; }
         if (local && !local.synced && local.updatedAt > r.updatedAt * 1000) { local.listId = r.id; toPush.push(local); continue; }
         data.entries[mid] = Object.assign({}, local || {}, mediaInfo(r.media), {
-          id: Number(mid), listId: r.id, status: r.status,
+          // AniList's status, unless it's just how one of ours syncs (Second chance shows as Paused there).
+          id: Number(mid), listId: r.id, status: local && syncStatus(local.status) === r.status ? local.status : r.status,
           progress: r.progress || 0, score: r.score || 0, repeat: r.repeat || 0,
           updatedAt: r.updatedAt * 1000, synced: true,
         });
@@ -736,7 +741,7 @@
   async function findSequels(force) {
     const dis = dismissed();
     return (await findRelated(force)).filter(x => !dis.includes(x.id) && ["RELEASING", "NOT_YET_RELEASED"].includes(x.status) &&
-      x.links.some(l => l.rel === "SEQUEL" && ["COMPLETED", "CURRENT", "REPEATING", "PAUSED"].includes((data.entries[l.id] || {}).status)))
+      x.links.some(l => l.rel === "SEQUEL" && ["COMPLETED", "CURRENT", "REPEATING", "PAUSED", "RETRY"].includes((data.entries[l.id] || {}).status)))
       .map(x => ({ ...x, after: x.links.find(l => l.rel === "SEQUEL").title }));
   }
   function dismissed() { return store.get(SEQ_DISMISS, []); }
