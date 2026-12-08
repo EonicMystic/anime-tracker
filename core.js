@@ -22,6 +22,7 @@
   // Statuses only this site has, and the AniList / MyAnimeList status each one syncs as. The real one is kept here:
   // "Second chance" (shows you stopped but want to try again) shows as Paused / On-Hold on AniList and MyAnimeList.
   const SYNC_AS = { RETRY: "PAUSED" };
+  const CHECKIN_AT = 3;  // the episode that triggers the "keep watching?" check-in
   const syncStatus = s => SYNC_AS[s] || s;
 
   const store = {
@@ -301,11 +302,56 @@
       else if (e.status === "COMPLETED" && e.episodes && e.progress < e.episodes) e.status = "CURRENT";
     }
     if (changes.status === "COMPLETED" && e.episodes) e.progress = e.episodes;
+    // The 3-episode check-in: reaching episode 3 of a show you're watching asks once whether to keep going
+    // (Keep watching, Pause, Second chance or Drop, plus a rating). Going back below 3 before answering resets it.
+    const was = old ? old.progress || 0 : 0;
+    if (changes.checkin == null) {
+      if (was < CHECKIN_AT && e.progress >= CHECKIN_AT && ["CURRENT", "REPEATING"].includes(e.status) && !e.checkin) e.checkin = "due";
+      else if (e.checkin === "due" && (e.progress < CHECKIN_AT || !["CURRENT", "REPEATING"].includes(e.status))) delete e.checkin;
+    }
     data.entries[id] = e;
     delete data.deleted[id];
     save();
+    // A check-in answer that only says "keep watching" changes nothing AniList keeps, so nothing to upload.
+    if (Object.keys(changes).every(k => k === "checkin")) { e.synced = old ? old.synced : e.synced; save(); return e; }
     if (auth() && !isCustom(e)) await pushEntry(e).catch(err => { notifyError(err); });
     return e;
+  }
+  const checkinDue = e => !!(e && e.checkin === "due");
+  // Answer a check-in: changes may set a status and/or a score; either way it won't ask again for this show.
+  function answerCheckin(id, changes) { return set(id, Object.assign({}, changes || {}, { checkin: "done" })); }
+
+  // The check-in card, the same on the Tracker and in binges. Pages call checkinHtml(entry) to draw it and
+  // checkinClick(event) from a click listener; it returns { id, status, score } once answered.
+  const CI_ESC = t => String(t ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  function checkinCss() {
+    if (document.getElementById("ci-css")) return;
+    const st = document.createElement("style"); st.id = "ci-css";
+    st.textContent = `.ci{margin-top:8px;border:1px solid var(--accent);background:var(--accent-soft);border-radius:12px;padding:10px 12px;font-size:14px;color:var(--ink)}
+.ci .ci-q{margin-bottom:8px}.ci .ci-q span{color:var(--muted)}
+.ci .ci-b{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.ci button{border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:999px;padding:6px 12px;font:600 13px inherit;font-family:inherit;cursor:pointer}
+.ci button[data-ci="CURRENT"]{border-color:var(--accent);background:var(--accent);color:#fff}
+.ci button:hover{border-color:var(--accent)}
+.ci select{border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:999px;padding:5px 10px;font:500 13px inherit;font-family:inherit}`;
+    document.head.appendChild(st);
+  }
+  function checkinHtml(e) {
+    if (!checkinDue(e)) return "";
+    checkinCss();
+    return `<div class="ci" data-ci-id="${e.id}" role="group" aria-label="Check-in for ${CI_ESC(e.title)}">
+      <div class="ci-q"><b>${CHECKIN_AT} episodes in: ${CI_ESC(e.title)}</b> <span>How's it going?</span></div>
+      <div class="ci-b"><select data-ci-score aria-label="Rate it (optional)"><option value="0">Rate it (optional)</option>${[10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map(n => `<option value="${n}" ${Math.round(e.score || 0) === n ? "selected" : ""}>Score ${n}</option>`).join("")}</select>
+        <button type="button" data-ci="CURRENT">Keep watching</button><button type="button" data-ci="PAUSED">Pause</button><button type="button" data-ci="RETRY">Second chance</button><button type="button" data-ci="DROPPED">Drop</button></div></div>`;
+  }
+  async function checkinClick(ev) {
+    const b = ev.target.closest && ev.target.closest("[data-ci]"); if (!b) return null;
+    const card = b.closest("[data-ci-id]"), id = Number(card.dataset.ciId);
+    const score = Number((card.querySelector("[data-ci-score]") || {}).value || 0), changes = {};
+    if (b.dataset.ci !== "CURRENT") changes.status = b.dataset.ci;
+    if (score > 0) changes.score = score;
+    await answerCheckin(id, changes);
+    return { id, status: b.dataset.ci, score };
   }
 
   async function remove(id) {
@@ -757,7 +803,7 @@
   function behind(e) { return e && e.aired != null ? Math.max(0, e.aired - (e.progress || 0)) : 0; }
 
   window.Tracker = {
-    STATUSES, LABELS, loadSchedule, loadSeasons, scheduleId, isFollowing, setFollowing, nextRelease, countdown, whenText, findSequels, findRelated, relOf, dismissed, dismissSequel, undismiss, isCustom, addCustom, editCustom, linkCustom, configured, loginUrl, finishLogin, logout, auth,
+    STATUSES, LABELS, checkinDue, answerCheckin, checkinHtml, checkinClick, CHECKIN_AT, loadSchedule, loadSeasons, scheduleId, isFollowing, setFollowing, nextRelease, countdown, whenText, findSequels, findRelated, relOf, dismissed, dismissSequel, undismiss, isCustom, addCustom, editCustom, linkCustom, configured, loginUrl, finishLogin, logout, auth,
     entry, entries, set, remove, sync, pending, search, refreshMedia, loadDubs, dubStatus, loadMalScores, malScore, findRecs, recsHidden, hideRec, loadFillerFile, cachedFiller, fillerFor, behind,
     exportJson, importJson, importMalXml,
     onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); },
