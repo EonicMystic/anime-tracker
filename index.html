@@ -207,13 +207,13 @@ footer{font-size:12.5px;color:var(--muted)}
 </div>
 
 <!-- Change the version below whenever core.js changes, so browsers fetch the new copy. -->
-<script src="core.js?v=2026-12-03a"></script>
+<script src="core.js?v=2026-12-08a"></script>
 <script>
 const T = window.Tracker;
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const VIEWS = [["all", "ALL", "All"], ["watching", "CURRENT", "Watching"], ["rewatching", "REPEATING", "Rewatching"], ["watchlist", "PLANNING", "Watchlist"], ["completed", "COMPLETED", "Completed"],
-               ["paused", "PAUSED", "Paused"], ["dropped", "DROPPED", "Dropped"], ["related", null, "Related"], ["foryou", null, "For you"], ["stats", null, "Stats"], ["backup", null, "Import & export"]];
+               ["paused", "PAUSED", "Paused"], ["retry", "RETRY", "Second chance"], ["dropped", "DROPPED", "Dropped"], ["related", null, "Related"], ["foryou", null, "For you"], ["stats", null, "Stats"], ["backup", null, "Import & export"]];
 const FORMAT = { TV: "TV", TV_SHORT: "TV short", MOVIE: "Movie", SPECIAL: "Special", OVA: "OVA", ONA: "ONA", MUSIC: "Music" };
 const cap = s => s ? s[0] + s.slice(1).toLowerCase() : "";
 const prefs = { get(k, d) { try { const v = localStorage.getItem("tracker:pref:" + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
@@ -680,7 +680,7 @@ function renderBackup() {
     const f = ev.target.files[0]; if (!f) return;
     try {
       const r = await T.importMalXml(await read(f), (d, t) => say(`Importing from MyAnimeList… ${d} of ${t}`));
-      const LBL = { CURRENT: "Watching", COMPLETED: "Completed", PAUSED: "On-Hold", DROPPED: "Dropped", PLANNING: "Plan to Watch" };
+      const LBL = { CURRENT: "Watching", COMPLETED: "Completed", PAUSED: "On-Hold", RETRY: "On-Hold", DROPPED: "Dropped", PLANNING: "Plan to Watch" };
       let html = `<b>Imported ${r.added + r.unmatched.length} show${r.added + r.unmatched.length === 1 ? "" : "s"} from ${r.total} MyAnimeList entries.</b>`;
       if (r.merged.length) html += `<p style="margin:8px 0 0">${r.merged.length} entr${r.merged.length === 1 ? "y was" : "ies were"} combined because AniList lists ${r.merged.length === 1 ? "it" : "them"} as part of another show: ${r.merged.map(x => `${esc(x.title)} → ${esc(x.into)}`).join("; ")}.</p>`;
       if (r.unmatched.length) html += `<p style="margin:8px 0 4px">${r.unmatched.length} couldn't be found on AniList by their MyAnimeList ID, so ${r.unmatched.length === 1 ? "it was" : "they were"} added as <b>custom entries</b> (marked Custom in your lists). ${r.unmatched.length === 1 ? "It switches" : "They switch"} to AniList automatically if AniList adds ${r.unmatched.length === 1 ? "it" : "them"}. If you find one on AniList under another name, add that and remove the custom one. Tap a title to search:</p>
