@@ -148,6 +148,8 @@ button:focus-visible,select:focus-visible,input:focus-visible,a:focus-visible{ou
 .muted-note{font-size:12.5px;color:var(--muted)}
 .panelbox{background:var(--surface);border:1px solid var(--line);border-radius:12px;overflow:hidden}
 .panelbox h2{margin:0;display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;padding:12px 16px;border-bottom:1px solid var(--line);font-family:var(--display);font-weight:600;font-size:18px}
+.seqgot{margin-left:auto;border:1px solid var(--line);background:transparent;color:inherit;border-radius:999px;padding:4px 12px;font:600 13px var(--body,inherit);font-family:inherit;cursor:pointer}
+.seqnew{font-family:var(--mono);font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--accent)}
 .panelbox h2 small{font-family:var(--mono);font-size:12px;color:var(--muted);font-weight:500}
 .un{display:grid;grid-template-columns:32px minmax(0,1fr) auto;gap:10px;align-items:center;padding:9px 16px;border-top:1px solid var(--line)}
 .panelbox h2 + .un{border-top:0}
@@ -366,6 +368,19 @@ $("customForm").onsubmit = async ev => {
 // This season's US release times come from the anime schedule site (same origin).
 let sched = null;           // Map: tracker id -> schedule show
 let sequels = null, related = null, relErr = "", upAll = false, seqAll = false;
+// Newly announced sequels: ones not out yet that weren't there the last time the Tracker checked. "tracker:seqseen"
+// holds the announced sequels you've already been shown (it syncs with your Blake's Sites account). The first check
+// counts everything already announced as seen, so only announcements from then on get marked New.
+const SEQ_SEEN = "tracker:seqseen";
+let seqNew = new Set();
+function seqSeenGet() { try { const v = JSON.parse(localStorage.getItem(SEQ_SEEN)); return Array.isArray(v) ? v : null; } catch (e) { return null; } }
+function seqSeenAdd(ids) { const s = new Set(seqSeenGet() || []); ids.forEach(id => s.add(id)); try { localStorage.setItem(SEQ_SEEN, JSON.stringify([...s])); } catch (e) {} }
+function markAnnounced() {
+  if (!sequels) return;
+  const ann = sequels.filter(x => x.status === "NOT_YET_RELEASED").map(x => x.id), seen = seqSeenGet();
+  if (!seen) { seqSeenAdd(ann); seqNew = new Set(); return; }
+  seqNew = new Set(ann.filter(id => !seen.includes(id)));
+}
 function nextFor(e) { return sched && T.nextRelease ? T.nextRelease(sched.get(e.id)) : null; }
 async function loadSched() {
   if (!T.loadSchedule) return;
@@ -379,7 +394,7 @@ async function loadSched() {
 }
 async function loadSequels(force) {
   if (!T.findSequels || !T.entries().length) return;
-  try { related = await T.findRelated(force); sequels = await T.findSequels(); relErr = ""; render(); }
+  try { related = await T.findRelated(force); sequels = await T.findSequels(); relErr = ""; markAnnounced(); render(); }
   catch (e) { relErr = e.message || "AniList couldn't be reached."; if (view()[0] === "related") render(); }
 }
 function renderPanels(k) {
@@ -400,11 +415,13 @@ function renderPanels(k) {
   if (sequels) { const dis = T.dismissed ? T.dismissed() : []; sequels = sequels.filter(x => !T.entry(x.id) && !dis.includes(x.id)); }
   if (sequels && sequels.length) {
     const SEAS = { WINTER: "Winter", SPRING: "Spring", SUMMER: "Summer", FALL: "Fall" };
-    const shown = seqAll ? sequels : sequels.slice(0, 3);
-    h += `<section class="panelbox"><h2>New seasons<small>sequels to shows you've watched</small></h2>${shown.map(q => `<div class="un">${q.cover ? `<img src="${esc(q.cover)}" alt="" loading="lazy" onerror="this.removeAttribute('src');this.onerror=null">` : `<div class="ph"></div>`}
+    sequels.sort((a, b) => (seqNew.has(b.id) ? 1 : 0) - (seqNew.has(a.id) ? 1 : 0));  // newly announced first
+    const fresh = sequels.filter(x => seqNew.has(x.id)).length;
+    const shown = seqAll ? sequels : sequels.slice(0, Math.max(3, fresh));
+    h += `<section class="panelbox"><h2>New seasons<small>sequels to shows you've watched</small>${fresh ? `<span class="seqnew">${fresh} newly announced</span><button class="seqgot" data-seqseen type="button">Got it</button>` : ""}</h2>${shown.map(q => `<div class="un">${q.cover ? `<img src="${esc(q.cover)}" alt="" loading="lazy" onerror="this.removeAttribute('src');this.onerror=null">` : `<div class="ph"></div>`}
       <div style="min-width:0"><div class="nm"><a href="${esc(q.url)}" target="_blank" rel="noopener" style="color:inherit;text-decoration:none">${esc(q.title)}</a></div>
-      <div class="wh">${q.status === "RELEASING" ? "Airing now" : q.season ? `${SEAS[q.season]} ${q.seasonYear}` : q.start ? `Starts ${q.start.filter(Boolean).join("-")}` : "Announced"} · after ${esc(q.after)}</div></div>
-      <div class="acts"><button class="btn primary" data-seqadd="${q.id}">+ Watchlist</button><button class="btn" data-seqhide="${q.id}">Dismiss</button></div></div>`).join("")}${sequels.length > 3 ? `<button class="more" data-more="seq">${seqAll ? "Show fewer" : `Show all ${sequels.length}`}</button>` : ""}</section>`;
+      <div class="wh">${seqNew.has(q.id) ? `<span class="seqnew">New</span> ` : ""}${q.status === "RELEASING" ? "Airing now" : q.season ? `${SEAS[q.season]} ${q.seasonYear}` : q.start ? `Starts ${q.start.filter(Boolean).join("-")}` : "Announced"} · after ${esc(q.after)}</div></div>
+      <div class="acts"><button class="btn primary" data-seqadd="${q.id}">+ Watchlist</button><button class="btn" data-seqhide="${q.id}">Dismiss</button></div></div>`).join("")}${sequels.length > shown.length || seqAll && sequels.length > 3 ? `<button class="more" data-more="seq">${seqAll ? "Show fewer" : `Show all ${sequels.length}`}</button>` : ""}</section>`;
   }
   box.innerHTML = h;
 }
@@ -414,14 +431,15 @@ $("panels").addEventListener("click", async ev => {
   const add = ev.target.closest("[data-seqadd]");
   if (add) {
     const q = sequels.find(x => x.id === Number(add.dataset.seqadd)); if (!q) return;
-    sequels = sequels.filter(x => x.id !== q.id);
+    sequels = sequels.filter(x => x.id !== q.id); seqSeenAdd([q.id]); seqNew.delete(q.id);
     await T.set(q.id, { status: "PLANNING" }, { title: q.title, cover: q.cover, url: q.url, format: q.format, episodes: q.episodes, season: q.season, seasonYear: q.seasonYear });
     T.refreshMedia([q.id]).catch(() => {});
     say(`Added "${esc(q.title)}" to your Watchlist.`);
     return;
   }
+  if (ev.target.closest("[data-seqseen]")) { seqSeenAdd([...seqNew]); seqNew = new Set(); renderPanels(view()[0]); return; }
   const hide = ev.target.closest("[data-seqhide]");
-  if (hide) { const id = Number(hide.dataset.seqhide); sequels = sequels.filter(x => x.id !== id); T.dismissSequel(id); }
+  if (hide) { const id = Number(hide.dataset.seqhide); sequels = sequels.filter(x => x.id !== id); seqSeenAdd([id]); seqNew.delete(id); T.dismissSequel(id); }
 });
 // Keep countdowns ticking without redrawing.
 setInterval(() => document.querySelectorAll(".cd[data-at]").forEach(el => { const at = Number(el.dataset.at); el.textContent = T.countdown(at); el.classList.toggle("out", at <= Date.now()); }), 30000);
@@ -740,7 +758,7 @@ function relWhen(x) {
 const relKey = x => x.start ? x.start[0] * 1e4 + (x.start[1] || 0) * 100 + (x.start[2] || 0) : (x.seasonYear || 0) * 1e4;
 async function checkRelated(force) {
   if (relBusy) return; relBusy = true; relErr = ""; render();
-  try { related = await T.findRelated(force); sequels = await T.findSequels(); }
+  try { related = await T.findRelated(force); sequels = await T.findSequels(); markAnnounced(); }
   catch (e) { relErr = e.message || "AniList couldn't be reached."; }
   relBusy = false; render();
 }
