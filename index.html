@@ -543,11 +543,18 @@ function usAired(e) {
   const s = sched && sched.get(e.id); if (!s || !T.nextRelease) return null;
   if (s.premiere && new Date(s.premiere + "T23:59:00-06:00") > new Date() && !(s.upcoming || []).length) return 0;
   const n = T.nextRelease(s);
-  if (n && n.ep) return n.out ? n.ep : n.ep - 1;
+  // usOut: episodes the US service actually had at the last daily update (Streaming Availability API). The
+  // timetable can lag behind it, so use whichever is higher.
+  const out = s.usOut || 0;
+  if (n && n.ep) return Math.max(out, n.out ? n.ep : n.ep - 1);
   if (!n && ["FINISHED", "CANCELLED"].includes(s.status)) return s.episodes || s.aired || null;
+  if (out) return out;
+  // A show from outside Japan with no US release times: AniList's count follows its home release (China, Korea),
+  // which a US service can be well behind, so don't count those as new here.
+  if (s.country && s.country !== "JP" && !s.time && !(s.upcoming || []).length) return "unknown";
   return null;
 }
-function newEps(e) { const us = usAired(e); return us != null ? Math.max(0, us - (e.progress || 0)) : T.behind(e); }
+function newEps(e) { const us = usAired(e); return us === "unknown" ? 0 : us != null ? Math.max(0, us - (e.progress || 0)) : T.behind(e); }
 // Where a show streams in the US, from the schedule: "on Crunchyroll" (a link when the schedule has one).
 function onWhere(e) {
   const s = sched && sched.get(e.id); if (!s || !(s.services || []).length || !sched.svc) return "";
