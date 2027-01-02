@@ -166,6 +166,10 @@ button:focus-visible,select:focus-visible,input:focus-visible,a:focus-visible{ou
 footer{font-size:12.5px;color:var(--muted)}
 @media (max-width:480px){.bar{grid-template-columns:70px minmax(0,1fr) 34px}}
 .bingebar{display:flex;justify-content:flex-end;margin:0 0 8px}
+.scorelabels{display:grid;gap:6px}
+.scorelabels label{display:flex;align-items:center;gap:10px}
+.scorelabels label b{width:1.6em;text-align:right;font-variant-numeric:tabular-nums}
+.scorelabels input{flex:1;min-width:0;font:inherit;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:transparent;color:inherit}
 </style>
 </head>
 <body>
@@ -210,13 +214,13 @@ footer{font-size:12.5px;color:var(--muted)}
 </div>
 
 <!-- Change the version below whenever core.js changes, so browsers fetch the new copy. -->
-<script src="core.js?v=2026-12-08b"></script>
+<script src="core.js?v=2027-01-01"></script>
 <script>
 const T = window.Tracker;
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const VIEWS = [["all", "ALL", "All"], ["watching", "CURRENT", "Watching"], ["rewatching", "REPEATING", "Rewatching"], ["watchlist", "PLANNING", "Watchlist"], ["completed", "COMPLETED", "Completed"],
-               ["paused", "PAUSED", "Paused"], ["retry", "RETRY", "Second chance"], ["dropped", "DROPPED", "Dropped"], ["related", null, "Related"], ["foryou", null, "For you"], ["stats", null, "Stats"], ["backup", null, "Import & export"]];
+               ["paused", "PAUSED", "Paused"], ["retry", "RETRY", "Second chance"], ["dropped", "DROPPED", "Dropped"], ["related", null, "Related"], ["foryou", null, "For you"], ["stats", null, "Stats"], ["backup", null, "Settings & backup"]];
 const FORMAT = { TV: "TV", TV_SHORT: "TV short", MOVIE: "Movie", SPECIAL: "Special", OVA: "OVA", ONA: "ONA", MUSIC: "Music" };
 const cap = s => s ? s[0] + s.slice(1).toLowerCase() : "";
 const prefs = { get(k, d) { try { const v = localStorage.getItem("tracker:pref:" + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
@@ -573,7 +577,7 @@ function entryRow(e) {
     <div class="ctrls">
       <span class="prog"><button data-act="minus" aria-label="One episode fewer" ${!e.progress ? "disabled" : ""}>−</button>${epSelect(e)}<span class="of">/ ${total}</span><button data-act="plus" aria-label="Mark next episode watched" ${e.episodes && e.progress >= e.episodes ? "disabled" : ""}>+</button></span>
       <select data-act="status" aria-label="List">${T.STATUSES.map(s => `<option value="${s}" ${s === e.status ? "selected" : ""}>${T.LABELS[s]}</option>`).join("")}</select>
-      <select data-act="score" aria-label="Score"><option value="0">Score –</option>${[10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map(n => `<option value="${n}" ${Math.round(e.score) === n ? "selected" : ""}>Score ${n}</option>`).join("")}</select>
+      <select data-act="score" aria-label="Score" title="${esc(e.score ? T.scoreLabel(e.score) : "")}">${T.scoreOptions(e.score, "Score –")}</select>
       <label>Rewatched <input type="number" min="0" max="99" value="${e.repeat || 0}" data-act="repeat" aria-label="Times rewatched"></label>
       ${T.isCustom && T.isCustom(e) ? `<button class="rm" data-act="edit">Edit</button>` : ""}<button class="rm ${confirmId === e.id ? "confirm" : ""}" data-act="remove">${confirmId === e.id ? "Tap again to remove" : "Remove"}</button>
     </div></div></div>`;
@@ -692,11 +696,21 @@ let lastReport = "";  // the latest MyAnimeList import report, kept until the pa
 function renderBackup() {
   $("toolbar").innerHTML = "";
   $("out").innerHTML = `<div class="backup">
+    <div class="panel"><h2>What your scores mean</h2><p>Your own description for each score. It shows next to the number wherever you rate a show here, in binges and at check-ins, and it's saved to your Blake's Sites account.</p>
+      <form id="scoreLabels" class="scorelabels">${[10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map(n => `<label><b>${n}</b><input type="text" name="s${n}" maxlength="40" value="${esc(T.scoreLabels()[n])}" placeholder="${esc(T.SCORE_DEFAULTS[n])}"></label>`).join("")}
+        <div class="acts" style="margin-top:10px"><button class="btn primary" type="submit">Save</button><button class="btn" type="button" id="scoreReset">Use MyAnimeList's</button><span class="sub" id="scoreSaved" role="status"></span></div></form></div>
     <div class="panel"><h2>Back up your list</h2><p>Saves every show, status, progress, score and rewatch count as a file you can keep or import later.</p><button class="btn primary" id="exp">Download backup</button></div>
     <div class="panel"><h2>Restore a backup</h2><p>Adds the shows from an Anime Tracker backup file. Shows already in your list are replaced by the backup's version.</p><input type="file" id="impJson" accept=".json,application/json"></div>
     <div class="panel"><h2>Import from MyAnimeList</h2><p>On MyAnimeList, go to your profile's <b>Export</b> page, export your anime list, unzip the download, and choose the .xml file here. Shows are matched by their MyAnimeList ID.</p><input type="file" id="impMal" accept=".xml,text/xml"><div id="impReport">${lastReport}</div></div>
     ${T.auth() ? `<p class="sub" style="margin:0;font-size:12.5px">You're logged in, so imported shows are uploaded to your AniList list too.</p>` : ""}
   </div>`;
+  $("scoreLabels").onsubmit = ev => {
+    ev.preventDefault();
+    const f = new FormData(ev.target), labels = {};
+    for (let n = 1; n <= 10; n++) labels[n] = f.get("s" + n) || "";
+    T.setScoreLabels(labels); $("scoreSaved").textContent = "Saved";
+  };
+  $("scoreReset").onclick = () => { T.setScoreLabels(T.SCORE_DEFAULTS); renderBackup(); $("scoreSaved").textContent = "Back to MyAnimeList's wording"; };
   $("exp").onclick = () => {
     const blob = new Blob([T.exportJson()], { type: "application/json" });
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
