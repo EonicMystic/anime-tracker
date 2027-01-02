@@ -341,7 +341,7 @@
     checkinCss();
     return `<div class="ci" data-ci-id="${e.id}" role="group" aria-label="Check-in for ${CI_ESC(e.title)}">
       <div class="ci-q"><b>${CHECKIN_AT} episodes in: ${CI_ESC(e.title)}</b> <span>How's it going?</span></div>
-      <div class="ci-b"><select data-ci-score aria-label="Rate it (optional)"><option value="0">Rate it (optional)</option>${[10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map(n => `<option value="${n}" ${Math.round(e.score || 0) === n ? "selected" : ""}>Score ${n}</option>`).join("")}</select>
+      <div class="ci-b"><select data-ci-score aria-label="Rate it (optional)">${scoreOptions(e.score, "Rate it (optional)")}</select>
         <button type="button" data-ci="CURRENT">Keep watching</button><button type="button" data-ci="PAUSED">Pause</button><button type="button" data-ci="RETRY">Second chance</button><button type="button" data-ci="DROPPED">Drop</button></div></div>`;
   }
   async function checkinClick(ev) {
@@ -802,7 +802,33 @@
   // Episodes out but not marked watched yet.
   function behind(e) { return e && e.aired != null ? Math.max(0, e.aired - (e.progress || 0)) : 0; }
 
+  // What each score 1-10 means to you: your own words, saved to your account ("tracker:scoreLabels", synced with
+  // your Blake's Sites account) and shown wherever you pick a score. Starts with MyAnimeList's wording.
+  const SCORE_KEY = "tracker:scoreLabels";
+  const SCORE_DEFAULTS = { 10: "Masterpiece", 9: "Great", 8: "Very good", 7: "Good", 6: "Fine", 5: "Average", 4: "Bad", 3: "Very bad", 2: "Horrible", 1: "Appalling" };
+  function scoreLabels() {
+    let saved = {};
+    try { saved = JSON.parse(localStorage.getItem(SCORE_KEY) || "{}") || {}; } catch (e) {}
+    const out = {};
+    for (let n = 1; n <= 10; n++) out[n] = typeof saved[n] === "string" ? saved[n] : SCORE_DEFAULTS[n];
+    return out;
+  }
+  function setScoreLabels(labels) {
+    const out = {};
+    for (let n = 1; n <= 10; n++) out[n] = String((labels || {})[n] ?? SCORE_DEFAULTS[n]).trim().slice(0, 40);
+    try { localStorage.setItem(SCORE_KEY, JSON.stringify(out)); } catch (e) {}
+    return out;
+  }
+  // "<option>"s for a score picker: "10 · Masterpiece" ... "1 · Appalling", with the current score selected.
+  function scoreOptions(current, placeholder = "Pick a score") {
+    const L = scoreLabels(), cur = Math.round(Number(current) || 0), esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+    return `<option value="0">${esc(placeholder)}</option>` + [10, 9, 8, 7, 6, 5, 4, 3, 2, 1]
+      .map(n => `<option value="${n}" ${cur === n ? "selected" : ""}>${n}${L[n] ? " · " + esc(L[n]) : ""}</option>`).join("");
+  }
+  const scoreLabel = n => scoreLabels()[Math.round(Number(n) || 0)] || "";
+
   window.Tracker = {
+    SCORE_DEFAULTS, scoreLabels, setScoreLabels, scoreOptions, scoreLabel,
     STATUSES, LABELS, checkinDue, answerCheckin, checkinHtml, checkinClick, CHECKIN_AT, loadSchedule, loadSeasons, scheduleId, isFollowing, setFollowing, nextRelease, countdown, whenText, findSequels, findRelated, relOf, dismissed, dismissSequel, undismiss, isCustom, addCustom, editCustom, linkCustom, configured, loginUrl, finishLogin, logout, auth,
     entry, entries, set, remove, sync, pending, search, refreshMedia, loadDubs, dubStatus, loadMalScores, malScore, findRecs, recsHidden, hideRec, loadFillerFile, cachedFiller, fillerFor, behind,
     exportJson, importJson, importMalXml,
